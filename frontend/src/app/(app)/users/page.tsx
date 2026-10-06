@@ -122,7 +122,7 @@ function UsersTab({ openNew }: { openNew: boolean }) {
     { key: "reports_to_name", label: "Reports to" },
     { key: "is_active", label: "Active", render: (r) => (
       <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-        {canEdit && r.id !== me?.user.id ? <Toggle checked={!!r.is_active} onChange={() => toggleActive(r)} />
+        {canEdit && r.manageable ? <Toggle checked={!!r.is_active} onChange={() => toggleActive(r)} />
           : <Badge tone={r.is_active ? "green" : "slate"}>{r.is_active ? "Active" : "Inactive"}</Badge>}
         {isLocked(r) && <Badge tone="red">Locked</Badge>}
       </div>
@@ -130,16 +130,16 @@ function UsersTab({ openNew }: { openNew: boolean }) {
     { key: "last_login_at", label: "Last login", sortable: true, render: (r) => <span className="text-xs text-muted" title={fmtDateTime(r.last_login_at)}>{r.last_login_at ? fromNow(r.last_login_at) : "Never"}</span> },
     ...((canEdit || canDelete) ? [{ key: "_a", label: "", className: "text-right", render: (r: Row) => (
       <div className="flex justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
-        {canEdit && <IconButton title="Edit" onClick={() => setEditing(r)}><Pencil className="h-3.5 w-3.5" /></IconButton>}
-        <Menu trigger={(t) => <IconButton title="More" onClick={t}><MoreVertical className="h-4 w-4" /></IconButton>}>
+        {canEdit && (r.manageable || r.id === me?.user.id) && <IconButton title="Edit" onClick={() => setEditing(r)}><Pencil className="h-3.5 w-3.5" /></IconButton>}
+        {r.manageable || r.id === me?.user.id ? <Menu trigger={(t) => <IconButton title="More" onClick={t}><MoreVertical className="h-4 w-4" /></IconButton>}>
           {(close) => <>
             {canEdit && isLocked(r) && <MenuItem icon={<KeyRound className="h-4 w-4" />} onClick={() => { close(); unlock(r); }}>Unlock account</MenuItem>}
             {canEdit && me?.password_login_enabled && <MenuItem icon={<KeyRound className="h-4 w-4" />} onClick={() => { close(); resetPassword(r); }}>Reset password</MenuItem>}
             {canEdit && <MenuItem icon={<MonitorSmartphone className="h-4 w-4" />} onClick={() => { close(); setSessionsFor(r); }}>Active sessions</MenuItem>}
-            {canEdit && r.id !== me?.user.id && <MenuItem icon={<Power className="h-4 w-4" />} onClick={() => { close(); toggleActive(r); }}>{r.is_active ? "Deactivate" : "Activate"}</MenuItem>}
-            {canDelete && r.id !== me?.user.id && <MenuItem danger icon={<Trash2 className="h-4 w-4" />} onClick={() => { close(); remove(r); }}>Delete</MenuItem>}
+            {canEdit && r.manageable && <MenuItem icon={<Power className="h-4 w-4" />} onClick={() => { close(); toggleActive(r); }}>{r.is_active ? "Deactivate" : "Activate"}</MenuItem>}
+            {canDelete && r.manageable && <MenuItem danger icon={<Trash2 className="h-4 w-4" />} onClick={() => { close(); remove(r); }}>Delete</MenuItem>}
           </>}
-        </Menu>
+        </Menu> : r.id !== me?.user.id && <span className="px-2 text-[11px] text-muted" title="Only a higher role can manage this user">Protected</span>}
       </div>
     ) }] : []),
   ];
@@ -163,7 +163,7 @@ function UsersTab({ openNew }: { openNew: boolean }) {
             options={[{ value: "true", label: "Active" }, { value: "false", label: "Inactive" }]} />
         </div>
         <DataTable columns={columns} rows={list.data?.items || []} loading={list.isFetching} sort={sort} onSort={setSort}
-          onRowClick={canEdit ? (r) => setEditing(r) : undefined}
+          onRowClick={canEdit ? (r) => { if (r.manageable || r.id === me?.user.id) setEditing(r); } : undefined}
           rowClass={(r) => (r.is_active ? "" : "opacity-60")}
           empty={<Empty title="No users found" />} />
         {list.data && list.data.total > 0 && (

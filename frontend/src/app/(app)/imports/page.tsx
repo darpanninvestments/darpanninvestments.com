@@ -4,7 +4,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, Download, FileSpreadsheet, FileUp, Loader2, RotateCcw, Save, Upload, Users } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, Download, FileSpreadsheet, FileUp, Loader2, RotateCcw, Save, Trash2, Upload, Users } from "lucide-react";
 import { toast } from "sonner";
 import { api, type Paged, type Row } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -52,6 +52,7 @@ function ImportList({ onNew }: { onNew: () => void }) {
   const qc = useQueryClient();
   const confirm = useConfirm();
   const [page, setPage] = useState(1);
+  const [selected, setSelected] = useState<number[]>([]);
   const params = { page, page_size: 25 };
   const list = useQuery({
     queryKey: [IMP, params],
@@ -72,10 +73,35 @@ function ImportList({ onNew }: { onNew: () => void }) {
       qc.invalidateQueries({ queryKey: [IMP] });
     } catch (e) { toast.error((e as Error).message); }
   };
+  // Deletes history rows; leads still linked to them go too, after the user has been told how many.
+  const removeImports = async (rows: Row[]) => {
+    if (!rows.length) return;
+    const live = rows.reduce((n, r) => n + (r.module === "leads" ? Number(r.live_records) || 0 : 0), 0);
+    const one = rows.length === 1 ? rows[0] : null;
+    const ok = await confirm({
+      title: one ? `Delete import #${one.id}?` : `Delete ${rows.length} imports?`, confirmText: "Delete",
+      message: <>
+        {one ? <>“{one.file_name}” will be removed from the import history.</> : <>The selected imports will be removed from the import history.</>}
+        {live > 0 && <> <b>{live}</b> lead{live === 1 ? "" : "s"} created by {one ? "this import" : "them"} will also be removed from the CRM.</>}
+      </>,
+    });
+    if (!ok) return;
+    try {
+      const res = await api.post(`${IMP}/bulk-delete`, { ids: rows.map((r) => r.id), with_records: live > 0 });
+      toast.success(`${res.deleted} import${res.deleted === 1 ? "" : "s"} deleted${res.records_removed ? ` · ${res.records_removed} leads removed` : ""}`);
+      setSelected([]);
+      qc.invalidateQueries({ queryKey: [IMP] });
+      qc.invalidateQueries({ queryKey: ["/api/leads"] });
+    } catch (e) { toast.error((e as Error).message); }
+  };
   const errorsCsv = async (r: Row) => {
     try { await api.download(`${IMP}/${r.id}/errors.csv`, undefined, `import-${r.id}-errors.csv`); }
     catch (e) { toast.error((e as Error).message); }
   };
+
+  const canDelete = can("imports", "delete");
+  const items = list.data?.items || [];
+  const picked = items.filter((r) => selected.includes(r.id));
 
   const columns: Column[] = [
     {
@@ -120,6 +146,9 @@ function ImportList({ onNew }: { onNew: () => void }) {
           {r.module === "leads" && can("imports", "delete") && r.live_records > 0 && r.status !== "Processing" && (
             <IconButton title="Roll back import" tone="red" onClick={() => rollback(r)}><RotateCcw className="h-3.5 w-3.5" /></IconButton>
           )}
+          {canDelete && r.status !== "Processing" && (
+            <IconButton title="Delete import" tone="red" onClick={() => removeImports([r])}><Trash2 className="h-3.5 w-3.5" /></IconButton>
+          )}
         </div>
       ),
     },
@@ -127,7 +156,15 @@ function ImportList({ onNew }: { onNew: () => void }) {
 
   return (
     <div className="card">
-      <DataTable columns={columns} rows={list.data?.items || []} loading={list.isFetching && !list.data}
+      {picked.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-border bg-primary-soft/40 px-3 py-2 text-sm">
+          <span className="font-medium">{picked.length} selected</span>
+          <Button size="sm" variant="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => removeImports(picked.filter((r) => r.status !== "Processing"))}>Delete</Button>
+          <Button size="sm" variant="ghost" onClick={() => setSelected([])}>Clear</Button>
+        </div>
+      )}
+      <DataTable columns={columns} rows={items} loading={list.isFetching && !list.data}
+        selectable={canDelete} selected={selected} onSelect={setSelected}
         empty={<Empty icon={<FileUp className="h-6 w-6" />} title="No imports yet" text="Upload a CSV or Excel file to bulk-create leads or properties."
           action={can("imports", "import") && <Button size="sm" icon={<Upload className="h-4 w-4" />} onClick={onNew}>New import</Button>} />} />
       {list.data && list.data.total > 0 && <Pagination page={page} pages={list.data.pages} total={list.data.total} onPage={setPage} />}

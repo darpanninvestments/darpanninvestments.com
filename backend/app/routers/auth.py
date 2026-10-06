@@ -7,7 +7,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..db import M, get_db, to_dict, utcnow
+from ..db import M, get_db, local_time, to_dict, utcnow
 from ..permissions import MODULES
 from ..security import (COOKIE_NAME, DUMMY_HASH, Ctx, RateLimiter, client_ip, create_session, get_ctx, hash_password,
                         password_issues, validate_password_strength, verify_password)
@@ -95,7 +95,7 @@ def _start_session(db: Session, user, request: Request, response: Response, reme
         agent = (request.headers.get("user-agent") or "unknown device")[:160]
         send_email_async(user.email, "New sign-in to your Darpann CRM account", f"""
 <p>Hi {html.escape(user.name)},</p><p>Your account was just signed in from a new network or device.</p>
-<p style="color:#444;font-size:14px">IP: {html.escape(ip)}<br>Device: {html.escape(agent)}<br>Time: {utcnow():%d %b %Y %H:%M} UTC</p>
+<p style="color:#444;font-size:14px">IP: {html.escape(ip)}<br>Device: {html.escape(agent)}<br>Time: {local_time(utcnow())}</p>
 <p style="color:#666;font-size:13px">If this was you, no action is needed. If not, open your Profile in the CRM, go to Security,
 sign out all other sessions, then tell your administrator.</p>""")
     token, max_age = create_session(db, user, request)
@@ -166,7 +166,7 @@ def _send_code(db: Session, request: Request, email: str, purpose: str, response
 <p>Hi {html.escape(user.name)},</p>
 <p>Use this code to {what}. It expires in {mins} minutes.</p>
 <p style="font-size:32px;letter-spacing:8px;font-weight:bold;color:#111;margin:20px 0">{code}</p>
-<p style="color:#666;font-size:13px">Requested from IP {html.escape(client_ip(request))} at {utcnow():%d %b %Y %H:%M} UTC.<br>
+<p style="color:#666;font-size:13px">Requested from IP {html.escape(client_ip(request))} at {local_time(utcnow())}.<br>
 If this wasn't you, ignore this email – your account stays safe. Never share this code with anyone.</p>""")
 
 
@@ -273,7 +273,7 @@ def change_password(request: Request, current_password: str = Body(..., max_leng
     audit(db, ctx, "password_change", "users", u.id, "Password changed", request=request)
     db.commit()
     send_email_async(u.email, "Your Darpann CRM password was changed", f"""
-<p>Hi {html.escape(u.name)},</p><p>The password for your CRM account was changed at {utcnow():%d %b %Y %H:%M} UTC
+<p>Hi {html.escape(u.name)},</p><p>The password for your CRM account was changed at {local_time(utcnow())}
 from IP {html.escape(client_ip(request))}. All other devices were signed out.</p>
 <p style="color:#666;font-size:13px">If you didn't do this, reset your password immediately and contact your administrator.</p>""")
     return {"ok": True}

@@ -139,8 +139,9 @@ PROTECTED_USER_FIELDS = {"password_hash", "last_login_at", "last_login_ip", "fai
                          "password_changed_at", "must_change_password"}
 
 
-def _user_enrich(db, items):
+def _user_enrich(db, items, ctx=None):
     roles = name_map(db, M.Role, [i["role_id"] for i in items])
+    levels = name_map(db, M.Role, [i["role_id"] for i in items], "level")
     comps = name_map(db, M.Company, [i["company_id"] for i in items])
     teams = name_map(db, M.Team, [i["team_id"] for i in items])
     mgrs = name_map(db, M.User, [i["reports_to_id"] for i in items])
@@ -149,6 +150,30 @@ def _user_enrich(db, items):
         i["company_name"] = comps.get(i["company_id"])
         i["team_name"] = teams.get(i["team_id"])
         i["reports_to_name"] = mgrs.get(i["reports_to_id"])
+        i["role_level"] = levels.get(i["role_id"], 0)
+        if ctx is not None:  # lets the UI hide actions the API would refuse
+            i["manageable"] = i["id"] != ctx.id and _outranks(ctx, i["role_level"])
+
+
+def _outranks(ctx, level: int) -> bool:
+    return ctx.role.key == "super_admin" or level < ctx.role.level
+
+
+def _guard_target(db, ctx, u):
+    """Users may only manage people below their own role (a Super Admin may manage anyone)."""
+    if u.id != ctx.id and not _outranks(ctx, db.get(M.Role, u.role_id).level):
+        raise HTTPException(403, "You cannot manage a user with an equal or higher role")
+
+
+def _guard_last_owner(db, u):
+    """Never leave the CRM without an active Super Admin."""
+    role = db.get(M.Role, u.role_id)
+    if not role or role.key != "super_admin" or not u.is_active:
+        return
+    others = db.scalar(select(func.count()).select_from(M.User).where(
+        M.User.role_id == u.role_id, M.User.id != u.id, M.User.is_active.is_(True), M.User.deleted_at.is_(None)))
+    if not others:
+        raise HTTPException(400, "This is the only active Super Admin – add another Super Admin first")
 
 
 def _user_query(db, ctx, params):
@@ -174,7 +199,7 @@ def list_users(request: Request, db: Session = Depends(get_db), ctx: Ctx = Depen
     params = dict(request.query_params)
     rows, meta = paginate(db, _user_query(db, ctx, params), M.User, params, "name")
     items = [to_dict(r) for r in rows]
-    _user_enrich(db, items)
+    _user_enrich(db, items, ctx)
     return {"items": items, **meta}
 
 
@@ -250,7 +275,7 @@ def create_user(request: Request, data: dict = Body(...), db: Session = Depends(
     if data.get("send_welcome", True):
         _welcome(u, password)
     out = [to_dict(u)]
-    _user_enrich(db, out)
+    _user_enrich(db, out, ctx)
     return out[0]
 
 
@@ -269,7 +294,7 @@ def _get_user(db, ctx, uid, action="view"):
 @users.get("/{uid}")
 def get_user(uid: int, db: Session = Depends(get_db), ctx: Ctx = Depends(require("users"))):
     out = [to_dict(_get_user(db, ctx, uid))]
-    _user_enrich(db, out)
+    _user_enrich(db, out, ctx)
     return out[0]
 
 
@@ -277,9 +302,7 @@ def get_user(uid: int, db: Session = Depends(get_db), ctx: Ctx = Depends(require
 def update_user(uid: int, request: Request, data: dict = Body(...), db: Session = Depends(get_db),
                 ctx: Ctx = Depends(require("users", "edit"))):
     u = _get_user(db, ctx, uid, "edit")
-    target_role = db.get(M.Role, u.role_id)
-    if target_role.level >= ctx.role.level and ctx.role.key != "super_admin" and uid != ctx.id:
-        raise HTTPException(403, "You cannot edit a user with an equal or higher role")
+    _guard_target(db, ctx, u)
     payload = clean_payload(M.User, data, exclude=PROTECTED_USER_FIELDS | {"email"})
     if not ctx.is_global:
         payload.pop("company_id", None)
@@ -294,6 +317,8 @@ def update_user(uid: int, request: Request, data: dict = Body(...), db: Session 
         payload["email"] = new
     if payload.get("is_active") is False and uid == ctx.id:
         raise HTTPException(400, "You cannot deactivate yourself")
+    if payload.get("is_active") is False or ("role_id" in payload and payload["role_id"] != u.role_id):
+        _guard_last_owner(db, u)
     ch = diff(u, payload)
     for k, v in payload.items():
         setattr(u, k, v)
@@ -303,7 +328,7 @@ def update_user(uid: int, request: Request, data: dict = Body(...), db: Session 
     audit(db, ctx, "update", "users", uid, f"Updated user {u.email}", ch, company_id=u.company_id, request=request)
     db.commit()
     out = [to_dict(u)]
-    _user_enrich(db, out)
+    _user_enrich(db, out, ctx)
     return out[0]
 
 
@@ -311,6 +336,7 @@ def update_user(uid: int, request: Request, data: dict = Body(...), db: Session 
 def admin_reset_password(uid: int, request: Request, data: dict = Body(default={}), db: Session = Depends(get_db),
                          ctx: Ctx = Depends(require("users", "edit"))):
     u = _get_user(db, ctx, uid, "edit")
+    _guard_target(db, ctx, u)
     if not settings.password_login_enabled:
         raise HTTPException(400, "Password sign-in is disabled – users sign in with email codes.")
     password = data.get("password") or temp_password()
@@ -329,6 +355,7 @@ def admin_reset_password(uid: int, request: Request, data: dict = Body(default={
 @users.post("/{uid}/unlock")
 def unlock_user(uid: int, request: Request, db: Session = Depends(get_db), ctx: Ctx = Depends(require("users", "edit"))):
     u = _get_user(db, ctx, uid, "edit")
+    _guard_target(db, ctx, u)
     u.failed_login_count, u.locked_until = 0, None
     audit(db, ctx, "unlock", "users", uid, f"Unlocked {u.email}", company_id=u.company_id, request=request)
     db.commit()
@@ -341,6 +368,8 @@ def delete_user(uid: int, request: Request, db: Session = Depends(get_db),
     if uid == ctx.id:
         raise HTTPException(400, "You cannot delete yourself")
     u = _get_user(db, ctx, uid, "delete")
+    _guard_target(db, ctx, u)
+    _guard_last_owner(db, u)
     u.deleted_at = utcnow()
     u.is_active = False
     db.execute(update(M.UserSession).where(M.UserSession.user_id == uid).values(revoked_at=utcnow()))
@@ -362,6 +391,7 @@ def user_sessions(uid: int, db: Session = Depends(get_db), ctx: Ctx = Depends(re
 def user_logout_all(uid: int, request: Request, db: Session = Depends(get_db),
                     ctx: Ctx = Depends(require("users", "edit"))):
     u = _get_user(db, ctx, uid, "edit")
+    _guard_target(db, ctx, u)
     db.execute(update(M.UserSession).where(M.UserSession.user_id == uid, M.UserSession.revoked_at.is_(None))
                .values(revoked_at=utcnow()))
     audit(db, ctx, "logout_all", "users", uid, f"Signed out all sessions of {u.email}", request=request)

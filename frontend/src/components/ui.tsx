@@ -309,21 +309,52 @@ export function Drawer({ open, onClose, title, children, footer, width = "max-w-
 /** Small anchored dropdown menu. */
 export function Menu({ trigger, children, align = "right", width = "w-52" }:
   { trigger: (toggle: () => void) => ReactNode; children: (close: () => void) => ReactNode; align?: "left" | "right"; width?: string }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  // The panel is portalled to <body> with fixed positioning, so tables and cards with
+  // overflow hidden/auto can no longer clip it; it opens upwards when there is no room below.
+  const [pos, setPos] = useState<{ top?: number; bottom?: number; left?: number; right?: number; maxH: number } | null>(null);
+  const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);  // state, not a ref: read while rendering triggers
+  const panel = useRef<HTMLDivElement>(null);
+  const toggle = () => {
+    const r = anchor?.getBoundingClientRect();
+    if (pos || !r) return setPos(null);
+    const below = window.innerHeight - r.bottom - 8, above = r.top - 8;
+    const up = below < 240 && above > below;
+    setPos({
+      ...(up ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }),
+      ...(align === "right" ? { right: Math.max(8, window.innerWidth - r.right) } : { left: Math.max(8, r.left) }),
+      maxH: Math.min(320, Math.max(120, up ? above : below)),
+    });
+  };
+  const open = !!pos;
   useEffect(() => {
     if (!open) return;
-    const h = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
-    document.addEventListener("mousedown", h);
-    return () => document.removeEventListener("mousedown", h);
-  }, [open]);
+    const close = () => setPos(null);
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (!anchor?.contains(t) && !panel.current?.contains(t)) close();
+    };
+    const onScroll = (e: Event) => { if (!panel.current?.contains(e.target as Node)) close(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open, anchor]);
   return (
-    <div className="relative inline-block" ref={ref}>
-      {trigger(() => setOpen((o) => !o))}
-      {open && (
-        <div className={cn("animate-fade-in absolute z-30 mt-1 max-h-80 overflow-y-auto rounded-lg border border-border bg-white py-1 shadow-xl", width, align === "right" ? "right-0" : "left-0")}>
-          {children(() => setOpen(false))}
-        </div>
+    <div className="relative inline-block" ref={setAnchor}>
+      {trigger(toggle)}
+      {pos && typeof document !== "undefined" && createPortal(
+        <div ref={panel} style={{ top: pos.top, bottom: pos.bottom, left: pos.left, right: pos.right, maxHeight: pos.maxH }}
+          className={cn("animate-fade-in fixed z-[60] overflow-y-auto rounded-lg border border-border bg-white py-1 text-left shadow-xl", width)}>
+          {children(() => setPos(null))}
+        </div>,
+        document.body,
       )}
     </div>
   );

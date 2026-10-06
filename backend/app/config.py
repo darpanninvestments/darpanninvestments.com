@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     session_idle_minutes: int = 240     # sign out after this much inactivity
     trusted_origins: str = ""           # extra comma-separated origins allowed to call the API with cookies
     reminder_interval_seconds: int = 60
+    app_timezone: str = "Asia/Kolkata"  # times written into notifications, emails and timelines
     cron_secret: str = ""  # protects /api/cron/reminders (Vercel Cron sends "Authorization: Bearer <CRON_SECRET>")
 
     seed_admin_email: str = ""

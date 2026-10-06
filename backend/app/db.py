@@ -1,6 +1,6 @@
 """Database access. Tables are owned by Prisma (database/prisma/schema.prisma);
 SQLAlchemy reflects them at startup so both layers always agree."""
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
@@ -39,6 +39,25 @@ M = SimpleNamespace()  # M.Lead, M.User, ...
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _local_tz():
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(settings.app_timezone)
+    except Exception:  # noqa: BLE001 – no tz database on the host: India has no DST, a fixed offset is exact
+        return timezone(timedelta(hours=5, minutes=30), "IST")
+
+
+LOCAL_TZ = _local_tz()
+
+
+def local_time(dt: datetime | None, fmt: str = "%d %b %Y, %I:%M %p") -> str:
+    """Naive-UTC datetime from the DB -> text in the CRM's timezone, e.g. '03 Oct 2026, 04:16 PM IST'."""
+    if dt is None:
+        return ""
+    loc = dt.replace(tzinfo=timezone.utc).astimezone(LOCAL_TZ)
+    return f"{loc.strftime(fmt)} {loc.tzname() or ''}".strip()
 
 
 def init_models() -> None:

@@ -6,7 +6,7 @@ from datetime import timedelta
 from sqlalchemy import select
 
 from ..config import settings
-from ..db import M, SessionLocal, engine, utcnow
+from ..db import M, SessionLocal, engine, local_time, utcnow
 from .core import get_setting, notify
 
 log = logging.getLogger("crm.scheduler")
@@ -51,7 +51,7 @@ def run_once():
             name = rec.name if rec else "Follow-up"
             link = f"/leads/{fu.lead_id}" if fu.lead_id else f"/clients/{fu.client_id}"
             notify(db, fu.assigned_to_id, f"Follow-up due: {name}",
-                   f"{fu.type.capitalize()} {rec.mobile if rec else ''} at {fu.due_at:%H:%M} UTC\n{fu.notes or ''}",
+                   f"{fu.type.capitalize()} {rec.mobile if rec else ''} at {local_time(fu.due_at, '%I:%M %p')}\n{fu.notes or ''}",
                    type="followup_reminder", link=link, company_id=fu.company_id)
             fu.reminder_sent_at = now
         # visit / meeting reminders
@@ -64,7 +64,7 @@ def run_once():
                     continue
                 rec = db.get(M.Lead, ev.lead_id) if ev.lead_id else (db.get(M.Client, ev.client_id) if ev.client_id else None)
                 extra = getattr(ev, "meeting_link", None) or ev.location or ""
-                notify(db, getattr(ev, owner), f"{label} at {ev.scheduled_at:%H:%M} UTC",
+                notify(db, getattr(ev, owner), f"{label} at {local_time(ev.scheduled_at, '%I:%M %p')}",
                        f"{rec.name if rec else ''} {rec.mobile if rec else ''}\n{extra}", type=ntype,
                        link=f"/{label.split()[-1].lower()}s", company_id=ev.company_id)
                 ev.reminder_sent_at = now

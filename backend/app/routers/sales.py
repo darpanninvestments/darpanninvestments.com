@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..crud import crud_router
-from ..db import M, get_db, parse_dt, to_dict, utcnow
+from ..db import M, get_db, local_time, parse_dt, to_dict, utcnow
 from ..permissions import SENSITIVE_FIELDS
 from ..security import Ctx, ensure_access, require
 from ..services.core import activity, audit, name_map, notify
@@ -52,7 +52,9 @@ def _attach(owner_key, kind):
                 if p:
                     payload["location"] = p.address
                     payload["map_link"] = payload.get("map_link") or p.map_link
-        elif payload.get("scheduled_at") and payload["scheduled_at"] != obj.scheduled_at:
+        if obj is not None:  # remembered so after_save can tell the owner what changed
+            obj._before = (obj.scheduled_at, obj.status, getattr(obj, owner_key))
+        if obj is not None and payload.get("scheduled_at") and parse_dt(payload["scheduled_at"]) != obj.scheduled_at:
             payload["reminder_sent_at"] = None
             if "status" not in payload and obj.status in ("Scheduled", "Confirmed"):
                 payload["status"] = "Rescheduled"
@@ -63,7 +65,7 @@ def _after(kind, owner_key):
     label = "Site visit" if kind == "visit" else "Meeting"
 
     def after(db, ctx, obj, created):
-        when = f"{obj.scheduled_at:%d %b %Y %H:%M} UTC"
+        when = local_time(obj.scheduled_at)
         if created:
             title = f"{label} scheduled for {when}"
         else:
@@ -71,13 +73,28 @@ def _after(kind, owner_key):
         activity(db, ctx, company_id=obj.company_id, lead_id=obj.lead_id, client_id=obj.client_id, type=kind,
                  title=title, description=obj.notes, meta={f"{kind}_id": obj.id, "status": obj.status})
         owner = getattr(obj, owner_key)
-        if created and owner and owner != ctx.id:
-            notify(db, owner, f"{label} assigned to you", title, type="assignment",
-                   link=f"/{kind}s", company_id=obj.company_id)
+        prev_at, prev_status, prev_owner = getattr(obj, "_before", (None, None, None))
+        contact = _contact_name(db, obj)
+        if owner and owner != ctx.id:
+            if created or (prev_owner and prev_owner != owner):
+                notify(db, owner, f"{label} assigned to you" + (f" – {contact}" if contact else ""), title,
+                       type="assignment", link=f"/{kind}s", company_id=obj.company_id)
+            elif prev_at and obj.scheduled_at != prev_at:
+                notify(db, owner, f"{label} rescheduled" + (f" – {contact}" if contact else ""),
+                       f"Now {when} (was {local_time(prev_at)})", type=f"{kind}_update", link=f"/{kind}s",
+                       company_id=obj.company_id)
+            elif prev_status and obj.status != prev_status and obj.status in ("Cancelled", "Confirmed", "No Show"):
+                notify(db, owner, f"{label} {obj.status.lower()}" + (f" – {contact}" if contact else ""), title,
+                       type=f"{kind}_update", link=f"/{kind}s", company_id=obj.company_id)
         if obj.lead_id and obj.status in ("Scheduled", "Completed"):
             _set_sub_status(db, ctx, db.get(M.Lead, obj.lead_id),
                             f"{'Site Visit' if kind == 'visit' else 'Meeting'} {'Scheduled' if obj.status == 'Scheduled' else 'Done'}")
     return after
+
+
+def _contact_name(db, obj) -> str:
+    rec = db.get(M.Lead, obj.lead_id) if obj.lead_id else (db.get(M.Client, obj.client_id) if obj.client_id else None)
+    return rec.name if rec else (getattr(obj, "title", "") or "")
 
 
 def _set_sub_status(db, ctx, lead, sub_name):

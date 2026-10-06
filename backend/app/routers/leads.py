@@ -6,7 +6,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..crud import paginate
-from ..db import M, clean_payload, get_db, parse_dt, to_dict, utcnow
+from ..db import M, clean_payload, get_db, local_time, parse_dt, to_dict, utcnow
 from ..security import Ctx, can_access_row, ensure_access, get_ctx, require, resolve_company_id, scope_filter
 from ..services.core import (activity, assign_code, audit, auto_assign, default_status, diff, find_duplicates,
                              get_setting, name_map, notify)
@@ -81,7 +81,7 @@ def create_followup(db: Session, ctx, *, lead=None, client=None, due_at, assigne
     db.add(fu)
     db.flush()
     activity(db, ctx, company_id=company_id, lead_id=fu.lead_id, client_id=fu.client_id, type="followup",
-             title=f"Follow-up scheduled for {due_at:%d %b %Y %H:%M} UTC", description=notes,
+             title=f"Follow-up scheduled for {local_time(due_at)}", description=notes,
              meta={"followup_id": fu.id, "due_at": to_dict(fu)["due_at"]})
     if owner and ctx and owner != ctx.id:
         notify(db, owner, "New follow-up assigned", f"{(lead or client).name} – {notes or ''}", type="assignment",
@@ -703,7 +703,7 @@ def reschedule_followup(fid: int, data: dict = Body(...), db: Session = Depends(
     if data.get("notes"):
         fu.notes = data["notes"]
     activity(db, ctx, company_id=fu.company_id, lead_id=fu.lead_id, client_id=fu.client_id, type="followup",
-             title=f"Follow-up rescheduled from {old:%d %b %H:%M} to {fu.due_at:%d %b %H:%M} UTC", description=data.get("notes"))
+             title=f"Follow-up rescheduled from {local_time(old, '%d %b, %I:%M %p')} to {local_time(fu.due_at, '%d %b, %I:%M %p')}", description=data.get("notes"))
     audit(db, ctx, "reschedule", "followups", fu.id, "Rescheduled", company_id=fu.company_id)
     sync_next_followup(db, fu.lead_id)
     db.commit()

@@ -19,10 +19,47 @@ import {
 
 const STICKY_KEY = "crm.leads.filters";
 const COLS_KEY = "crm.leads.columns";
-const FILTER_KEYS = ["source_id", "project_id", "assigned_to_id", "priority", "followup", "created_from", "created_to",
+const FILTER_KEYS = ["source_id", "project_id", "assigned_to_id", "priority", "followup", "created", "created_from", "created_to",
   "company_id", "process_id", "property_type", "is_duplicate", "converted", "import_job_id", "team_id"];
 
 type ColDef = { key: string; label: string; group: string; render: (r: Row) => React.ReactNode; sortable?: boolean; default?: boolean; mobile?: "title" | "footer" | "hide" };
+
+const DATE_PRESETS = [
+  { value: "today", label: "Created today" }, { value: "yesterday", label: "Created yesterday" },
+  { value: "7d", label: "Last 7 days" }, { value: "30d", label: "Last 30 days" },
+  { value: "month", label: "This month" }, { value: "last_month", label: "Last month" },
+  { value: "custom", label: "Custom dates…" },
+];
+
+/** Presets are stored by name ("7d"), so a saved or sticky filter keeps meaning "the last 7 days". */
+function createdRange(f: Record<string, string>): { created_from?: string; created_to?: string } {
+  const day = (offset: number, end = false) => {
+    const d = new Date(); d.setDate(d.getDate() + offset);
+    if (end) d.setHours(23, 59, 59, 999); else d.setHours(0, 0, 0, 0);
+    return d;
+  };
+  const iso = (d: Date) => d.toISOString();
+  const now = new Date();
+  switch (f.created) {
+    case "today": return { created_from: iso(day(0)), created_to: iso(day(0, true)) };
+    case "yesterday": return { created_from: iso(day(-1)), created_to: iso(day(-1, true)) };
+    case "7d": return { created_from: iso(day(-6)), created_to: iso(day(0, true)) };
+    case "30d": return { created_from: iso(day(-29)), created_to: iso(day(0, true)) };
+    case "month": return { created_from: iso(new Date(now.getFullYear(), now.getMonth(), 1)), created_to: iso(day(0, true)) };
+    case "last_month": return {
+      created_from: iso(new Date(now.getFullYear(), now.getMonth() - 1, 1)),
+      created_to: iso(new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999)),
+    };
+  }
+  // custom: plain dates (YYYY-MM-DD) from the toolbar, or older datetime values from saved views
+  const conv = (v: string | undefined, end: boolean) => !v ? undefined
+    : v.length === 10 ? new Date(`${v}T${end ? "23:59:59.999" : "00:00:00"}`).toISOString() : fromLocalInput(v) || undefined;
+  const out: { created_from?: string; created_to?: string } = {};
+  const from = conv(f.created_from, false), to = conv(f.created_to, true);
+  if (from) out.created_from = from;
+  if (to) out.created_to = to;
+  return out;
+}
 
 function load<T>(key: string, fallback: T): T {
   try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch { return fallback; }
@@ -94,7 +131,18 @@ function LeadBoard() {
     try { localStorage.setItem(STICKY_KEY, JSON.stringify({ filters, status: statusTab })); localStorage.setItem(`${STICKY_KEY}.view`, JSON.stringify(view)); } catch { /* ignore */ }
   }, [filters, statusTab, view, mounted]);
 
-  const baseParams = { q: debounced, ...filters, ...(filters.created_from ? { created_from: fromLocalInput(filters.created_from) } : {}), ...(filters.created_to ? { created_to: fromLocalInput(filters.created_to) } : {}) };
+  const otherFilters = Object.fromEntries(Object.entries(filters).filter(([k]) => !["created", "created_from", "created_to"].includes(k)));
+  const baseParams = { q: debounced, ...otherFilters, ...createdRange(filters) };
+  const datePreset = filters.created || (filters.created_from || filters.created_to ? "custom" : "");
+  const setDatePreset = (v: string) => {
+    setFilters((f) => {
+      const n = { ...f };
+      delete n.created; delete n.created_from; delete n.created_to;
+      if (v) n.created = v;
+      return n;
+    });
+    setPage(1);
+  };
   const listParams = view === "kanban"
     ? { ...baseParams, page: 1, page_size: 300, sort: "-updated_at" }
     : { ...baseParams, status_id: statusTab, page, page_size: pageSize, sort };
@@ -148,7 +196,7 @@ function LeadBoard() {
   };
 
   const setF = (k: string, v: string) => { setFilters((f) => { const n = { ...f, [k]: v }; if (!v) delete n[k]; return n; }); setPage(1); };
-  const activeFilterCount = Object.keys(filters).length;
+  const activeFilterCount = Object.keys(otherFilters).length + (datePreset ? 1 : 0);
   const by = stats.data?.by_status || {};
   const tabs = [{ id: "", name: "All", color: "#0f172a", count: stats.data?.total }, ...(meta?.statuses || []).map((s) => ({ id: String(s.id), name: s.name, color: s.color, count: by[String(s.id)] || 0 }))];
 
@@ -200,6 +248,16 @@ function LeadBoard() {
           </div>
           <Select className="w-auto" value={filters.followup || ""} onChange={(e) => setF("followup", e.target.value)} placeholder="Any follow-up"
             options={[{ value: "overdue", label: "Overdue" }, { value: "today", label: "Due today" }, { value: "upcoming", label: "Upcoming" }, { value: "none", label: "No follow-up" }]} />
+          <Select className="w-auto" value={datePreset} onChange={(e) => setDatePreset(e.target.value)} placeholder="Any date" options={DATE_PRESETS} aria-label="Created date" />
+          {datePreset === "custom" && (
+            <div className="flex items-center gap-1.5">
+              <Input type="date" className="w-auto" aria-label="Created from" value={(filters.created_from || "").slice(0, 10)} max={(filters.created_to || "").slice(0, 10) || undefined}
+                onChange={(e) => setF("created_from", e.target.value)} />
+              <span className="text-xs text-muted">to</span>
+              <Input type="date" className="w-auto" aria-label="Created to" value={(filters.created_to || "").slice(0, 10)} min={(filters.created_from || "").slice(0, 10) || undefined}
+                onChange={(e) => setF("created_to", e.target.value)} />
+            </div>
+          )}
           <Select className="w-auto" value={filters.assigned_to_id || ""} onChange={(e) => setF("assigned_to_id", e.target.value)} placeholder="All agents"
             options={[{ value: "none", label: "Unassigned" }, ...opts.users(meta)]} />
           <Button variant={showFilters || activeFilterCount ? "secondary" : "outline"} size="sm" icon={<Filter className="h-4 w-4" />} onClick={() => setShowFilters(!showFilters)}>
@@ -250,8 +308,6 @@ function LeadBoard() {
             <Select value={filters.priority || ""} onChange={(e) => setF("priority", e.target.value)} placeholder="Any priority" options={opts.list("Hot", "Warm", "Cold")} />
             <Select value={filters.property_type || ""} onChange={(e) => setF("property_type", e.target.value)} placeholder="Any property type" options={opts.lookup("property_type")(meta)} />
             <Select value={filters.team_id || ""} onChange={(e) => setF("team_id", e.target.value)} placeholder="All teams" options={opts.teams(meta)} />
-            <Field label="Created from"><Input type="datetime-local" value={filters.created_from || ""} onChange={(e) => setF("created_from", e.target.value)} /></Field>
-            <Field label="Created to"><Input type="datetime-local" value={filters.created_to || ""} onChange={(e) => setF("created_to", e.target.value)} /></Field>
             <Select value={filters.converted || ""} onChange={(e) => setF("converted", e.target.value)} placeholder="Converted & open" options={[{ value: "0", label: "Open (not converted)" }, { value: "1", label: "Converted only" }]} />
             <div className="flex items-end"><Checkbox label="Duplicates only" checked={filters.is_duplicate === "1"} onChange={(e) => setF("is_duplicate", e.target.checked ? "1" : "")} /></div>
             {filters.import_job_id && <div className="flex items-end"><Badge tone="violet">Import #{filters.import_job_id} <button type="button" className="ml-1 inline-flex" onClick={() => setF("import_job_id", "")} aria-label="Remove filter"><X className="h-3 w-3" /></button></Badge></div>}

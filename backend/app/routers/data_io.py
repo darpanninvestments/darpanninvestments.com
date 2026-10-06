@@ -360,6 +360,43 @@ def rollback_import(jid: int, request: Request, db: Session = Depends(get_db),
     return {"deleted": n}
 
 
+def _delete_jobs(db, ctx, request, ids: list[int], with_records: bool) -> dict:
+    """Removes import history entries. Leads an import created are only removed with `with_records`;
+    otherwise an import that still has live leads is refused so nothing disappears by surprise."""
+    jobs = [_job(db, ctx, int(i)) for i in dict.fromkeys(ids)]
+    if any(j.status == "Processing" for j in jobs):
+        raise HTTPException(409, "An import is still processing – wait for it to finish")
+    job_ids = [j.id for j in jobs] or [0]
+    live = db.scalar(select(func.count()).select_from(M.Lead).where(
+        M.Lead.import_job_id.in_(job_ids), M.Lead.deleted_at.is_(None)))
+    if live and not with_records:
+        raise HTTPException(409, f"{live} lead(s) from these imports are still in the CRM – delete them too, or roll back first")
+    removed = db.execute(update(M.Lead).where(M.Lead.import_job_id.in_(job_ids), M.Lead.deleted_at.is_(None))
+                         .values(deleted_at=utcnow())).rowcount if live else 0
+    for j in jobs:
+        audit(db, ctx, "delete", "imports", j.id, f"Deleted import #{j.id}: {j.file_name} ({removed} leads removed)"
+              if len(jobs) == 1 else f"Deleted import #{j.id}: {j.file_name}", {"with_records": with_records},
+              company_id=j.company_id, request=request)
+        db.delete(j)
+    db.commit()
+    return {"deleted": len(jobs), "records_removed": removed}
+
+
+@router.delete("/api/imports/{jid}")
+def delete_import(jid: int, request: Request, with_records: bool = False, db: Session = Depends(get_db),
+                  ctx: Ctx = Depends(require("imports", "delete"))):
+    return _delete_jobs(db, ctx, request, [jid], with_records)
+
+
+@router.post("/api/imports/bulk-delete")
+def bulk_delete_imports(request: Request, ids: list[int] = Body(..., embed=True),
+                        with_records: bool = Body(False, embed=True), db: Session = Depends(get_db),
+                        ctx: Ctx = Depends(require("imports", "delete"))):
+    if not ids:
+        raise HTTPException(422, "Select at least one import")
+    return _delete_jobs(db, ctx, request, ids, with_records)
+
+
 # ── Exports ────────────────────────────────────────────────────────────────────
 EXPORTABLE = {"leads": "leads", "clients": "clients", "projects": "projects", "properties": "properties",
               "visits": "visits", "meetings": "meetings", "followups": "followups", "documents": "documents",

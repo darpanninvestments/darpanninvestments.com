@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import {
   BarChart3, Bell, Building, Building2, CalendarCheck, CalendarClock, ChevronDown, ClipboardList, FileText, FolderKanban, FormInput, Home, KeyRound, LayoutDashboard, LayoutGrid, LogOut, MapPin, Plus, Search, Settings, ShieldCheck, Upload, UserCircle, UserPlus, UserSquare2, Users, Workflow, X,
 } from "lucide-react";
@@ -126,8 +127,44 @@ function GlobalSearch({ autoFocus, onDone }: { autoFocus?: boolean; onDone?: () 
 function NotificationBell() {
   const router = useRouter();
   const qc = useQueryClient();
-  const { data } = useQuery({ queryKey: ["notifications", "bell"], queryFn: () => api.get("/api/notifications", { page_size: 8 }), refetchInterval: 60_000 });
+  const { data } = useQuery({
+    queryKey: ["notifications", "bell"], queryFn: () => api.get("/api/notifications", { page_size: 8 }),
+    refetchInterval: 30_000, refetchIntervalInBackground: true,
+  });
   const markAll = async () => { await api.post("/api/notifications/read", {}); qc.invalidateQueries({ queryKey: ["notifications"] }); };
+  const open = async (n: Row) => {
+    if (!n.is_read) { await api.post("/api/notifications/read", { ids: [n.id] }); qc.invalidateQueries({ queryKey: ["notifications"] }); }
+    if (n.link) router.push(n.link);
+  };
+  const [desktop, setDesktop] = useState<NotificationPermission | "unsupported">("unsupported");
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- browser-only API, unknown during SSR
+    setDesktop(typeof window !== "undefined" && "Notification" in window ? Notification.permission : "unsupported");
+  }, []);
+  const enableDesktop = async () => {
+    const p = await Notification.requestPermission();
+    setDesktop(p);
+    if (p === "granted") toast.success("Desktop alerts turned on");
+  };
+
+  // Pop up anything that arrived since the last poll: an in-app toast, plus a desktop alert when the tab is hidden.
+  const seen = useRef<number | null>(null);
+  useEffect(() => {
+    const items: Row[] = data?.items || [];
+    if (!data) return;
+    const newest = items.reduce((m, n) => Math.max(m, n.id), 0);
+    if (seen.current === null) { seen.current = newest; return; }  // first load: don't replay history
+    const fresh = items.filter((n) => n.id > seen.current! && !n.is_read).reverse();
+    seen.current = Math.max(seen.current, newest);
+    for (const n of fresh.slice(-3)) {
+      toast(n.title, { description: n.body || undefined, duration: 10_000, action: n.link ? { label: "Open", onClick: () => open(n) } : undefined });
+      if (desktop === "granted" && document.visibilityState === "hidden") {
+        const d = new Notification(n.title, { body: n.body || "", icon: "/logo-mark.png", tag: `crm-${n.id}` });
+        d.onclick = () => { window.focus(); open(n); d.close(); };
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
   return (
     <Menu width="w-80" trigger={(t) => (
       <button type="button" onClick={t} className="relative flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100" aria-label="Notifications">
@@ -143,10 +180,7 @@ function NotificationBell() {
           </div>
           {!data?.items?.length ? <p className="px-3 py-6 text-center text-sm text-muted">You&apos;re all caught up</p> :
             data.items.map((n: Row) => (
-              <button key={n.id} type="button" onClick={async () => {
-                close(); if (!n.is_read) { await api.post("/api/notifications/read", { ids: [n.id] }); qc.invalidateQueries({ queryKey: ["notifications"] }); }
-                if (n.link) router.push(n.link);
-              }} className={cn("block w-full border-b border-slate-50 px-3 py-2 text-left hover:bg-slate-50", !n.is_read && "bg-blue-50/50")}>
+              <button key={n.id} type="button" onClick={() => { close(); open(n); }} className={cn("block w-full border-b border-slate-50 px-3 py-2 text-left hover:bg-slate-50", !n.is_read && "bg-blue-50/50")}>
                 <span className="flex items-start gap-2">
                   {!n.is_read && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary" />}
                   <span className="min-w-0">
@@ -157,6 +191,11 @@ function NotificationBell() {
                 </span>
               </button>
             ))}
+          {desktop === "default" && (
+            <button type="button" onClick={enableDesktop} className="block w-full border-b border-slate-50 bg-amber-50 px-3 py-2 text-left text-xs text-amber-800 hover:bg-amber-100">
+              Turn on desktop alerts so reminders pop up even when this tab is in the background
+            </button>
+          )}
           <Link href="/notifications" onClick={close} className="block px-3 py-2 text-center text-xs font-medium text-primary hover:bg-slate-50">View all</Link>
         </div>
       )}
