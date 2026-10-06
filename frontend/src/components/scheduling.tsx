@@ -17,6 +17,7 @@ import {
   Tabs, Textarea, useConfirm,
 } from "./ui";
 import { DataTable, RowLink, useList, type Column } from "./data";
+import { VideoInvite } from "./video-invite";
 
 // ── Config ─────────────────────────────────────────────────────────────────────
 export type ApptKind = "visit" | "meeting";
@@ -261,7 +262,8 @@ function AppointmentForm({ kind, onClose, leadId, clientId, projectId, onSaved, 
           <Select value={f.reminder_minutes ?? K.reminder} options={REMINDERS} onChange={(e) => set("reminder_minutes", Number(e.target.value))} />
         </Field>
         {kind === "meeting" && f.mode === "online" ? (
-          <Field label="Meeting link" className="sm:col-span-2">
+          <Field label="External meeting link (optional)" className="sm:col-span-2"
+            hint="Leave empty to use Darpann Meet, the built-in video call. Invite the lead from the meeting once it is saved.">
             <Input type="url" value={f.meeting_link ?? ""} placeholder="https://meet.google.com/…" onChange={(e) => set("meeting_link", e.target.value)} />
           </Field>
         ) : (
@@ -420,7 +422,10 @@ function ContactCell({ r }: { r: Row }) {
   );
 }
 
+const CLOSED_APPT = ["Cancelled", "Completed", "No Show"];
+
 function MapOrJoin({ r, labelled }: { r: Row; labelled?: boolean }) {
+  const { can } = useAuth();
   const stop = (e: MouseEvent) => e.stopPropagation();
   return (
     <>
@@ -429,6 +434,15 @@ function MapOrJoin({ r, labelled }: { r: Row; labelled?: boolean }) {
           className="inline-flex h-7 items-center gap-1 rounded-md bg-emerald-600 px-2 text-xs font-medium text-white hover:bg-emerald-700">
           <Video className="h-3.5 w-3.5" />Join
         </a>
+      )}
+      {!r.meeting_link && r.mode === "online" && !CLOSED_APPT.includes(r.status) && (
+        <>
+          <a href={`/meet/${r.id}`} target="_blank" rel="noreferrer" onClick={stop}
+            className="inline-flex h-7 items-center gap-1 rounded-md bg-emerald-600 px-2 text-xs font-medium text-white hover:bg-emerald-700">
+            <Video className="h-3.5 w-3.5" />{labelled ? "Start video call" : "Video call"}
+          </a>
+          {can("meetings", "edit") && <VideoInvite meetingId={r.id} />}
+        </>
       )}
       {r.map_link && (
         <a href={r.map_link} target="_blank" rel="noreferrer" onClick={stop} title="Open map"

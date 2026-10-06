@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
-const PUBLIC = ["/login"];
+const PUBLIC = ["/login", "/join/"]; // /join/<token> = guest video call link
 
 // Optimistic check only – the API validates every request server-side.
 export function proxy(request: NextRequest) {

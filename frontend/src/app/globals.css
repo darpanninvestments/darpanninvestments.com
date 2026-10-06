@@ -71,3 +71,24 @@ body {
 .animate-fade-in { animation: fade-in .15s ease-out; }
 
 @media print { aside, header, .no-print { display: none !important; } }
+
+/* Darpann Meet – LiveKit components in the Darpann navy + gold */
+[data-lk-theme].darpann-meet,
+.darpann-meet [data-lk-theme] {
+  --lk-bg: #0b1430;
+  --lk-bg2: #131f45;
+  --lk-bg3: #1c2a57;
+  --lk-bg4: #26366a;
+  --lk-bg5: #31437d;
+  --lk-accent-bg: #c99a2e;
+  --lk-accent-fg: #0f1b3d;
+  --lk-accent2: #d8ab45;
+  --lk-accent3: #e3bf62;
+  --lk-accent4: #edd08a;
+  --lk-border-radius: 0.6rem;
+  font-family: var(--font-sans);
+}
+.darpann-meet .lk-prejoin { width: 100%; max-width: 100%; padding: 0; background: transparent; }
+.darpann-meet .lk-prejoin .lk-video-container { border-radius: 0.9rem; overflow: hidden; background: #050b1f; }
+.darpann-meet .lk-prejoin .lk-join-button { font-weight: 700; }
+.darpann-meet .lk-video-conference { background: #0b1430; }

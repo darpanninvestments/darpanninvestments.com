@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     firebase_vapid_key: str = ""
     firebase_service_account: str = ""  # service-account JSON, raw or base64-encoded
 
+    # Darpann Meet video calls (LiveKit Cloud or a self-hosted LiveKit server). The secret stays on the server.
+    livekit_url: str = ""         # wss://<project>.livekit.cloud
+    livekit_api_key: str = ""
+    livekit_api_secret: str = ""
+
     seed_admin_email: str = ""
     seed_admin_password: str = ""
 

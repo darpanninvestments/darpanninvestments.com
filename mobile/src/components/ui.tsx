@@ -22,6 +22,9 @@ const ICONS = {
   close: ['xmark', 'close'], event: ['calendar.badge.plus', 'event'], building: ['building.2.fill', 'apartment'],
   trophy: ['trophy.fill', 'emoji_events'], arrowRight: ['arrow.right', 'arrow_forward'], clock: ['clock', 'schedule'],
   shield: ['checkmark.shield.fill', 'verified_user'], location: ['mappin.and.ellipse', 'location_on'],
+  mic: ['mic.fill', 'mic'], micOff: ['mic.slash.fill', 'mic_off'], videoOff: ['video.slash.fill', 'videocam_off'],
+  flip: ['arrow.triangle.2.circlepath.camera.fill', 'flip_camera_ios'], hangup: ['phone.down.fill', 'call_end'],
+  share: ['square.and.arrow.up', 'share'],
 } as const;
 export type IconName = keyof typeof ICONS;
 

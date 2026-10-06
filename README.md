@@ -83,6 +83,25 @@ Notes: works in Chrome, Edge, Firefox and Safari on desktop and Android. On iPho
 **Share → Add to Home Screen** and open the CRM from that icon. Signing out removes the device; dead tokens are cleaned
 up automatically.
 
+## Video meetings (Darpann Meet)
+Online meetings have a built-in WebRTC video call on the web CRM, the Android app and the iOS app. Leads and clients
+join from a guest link in any browser (no account, no app). Audio/video goes through [LiveKit](https://livekit.io),
+an open-source WebRTC media server; the CRM only issues short-lived join tokens.
+
+- **Staff:** Meetings → an online meeting → **Video call** (web opens `/meet/<id>`; app: Schedule → **Video call**).
+  Leaving the "External meeting link" empty uses Darpann Meet.
+- **Guests:** **Invite** → WhatsApp / email / copy link. The `/join/<token>` link is signed, works until 2 days after
+  the meeting, opens 1 hour before the start time and stops working for cancelled or completed meetings. The host gets
+  a notification when a guest joins.
+- **Features:** camera/mic preview, mute, video on/off, camera flip (app), screen sharing and chat (web), active speaker,
+  adaptive quality.
+
+Setup: create a free project at **cloud.livekit.io** → Settings → **API keys** → create a key, then set
+`LIVEKIT_URL` (`wss://<project>.livekit.cloud`), `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` (secret, never commit).
+To run your own server instead, install LiveKit on a VPS, use its URL/keys, and set `NEXT_PUBLIC_LIVEKIT_HOST` to its
+host name so the browser is allowed to connect. Local development: `brew install livekit && livekit-server --dev`, then
+`LIVEKIT_URL=ws://127.0.0.1:7880`, `LIVEKIT_API_KEY=devkey`, `LIVEKIT_API_SECRET=secret`.
+
 ## Deploy to Vercel
 One Vercel project, two **Services** (see `vercel.json`): `frontend` (Next.js) and `backend` (FastAPI).
 `/api/*` goes to the backend, everything else to the frontend, functions run in Singapore (`sin1`) next to TiDB.
@@ -104,6 +123,7 @@ One Vercel project, two **Services** (see `vercel.json`): `frontend` (Next.js) a
    | `CRON_SECRET` | random string (protects `/api/cron/reminders`) |
    | `BLOB_READ_WRITE_TOKEN` | from step 2 |
    | `FIREBASE_*` (7 variables) | see "Push notifications" above |
+   | `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | see "Video meetings" above |
 4. Deploy. Sign in with your email code.
 
 **Reminders on Vercel:** there is no always-on process, so follow-up/visit/meeting reminders and escalations run

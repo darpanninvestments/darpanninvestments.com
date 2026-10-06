@@ -73,6 +73,9 @@ export default function ScheduleScreen() {
                 {e.contact_mobile ? <Button title="Call" small variant="outline" icon="phone" onPress={() => Linking.openURL(`tel:${e.contact_mobile}`)} /> : null}
                 {e.map_link ? <Button title="Map" small variant="outline" icon="map" onPress={() => Linking.openURL(e.map_link)} /> : null}
                 {e.meeting_link ? <Button title="Join" small icon="video" onPress={() => Linking.openURL(e.meeting_link)} /> : null}
+                {!visit && e.mode === 'online' && !e.meeting_link && !['Cancelled', 'Completed', 'No Show'].includes(e.status) ? (
+                  <Button title="Video call" small icon="video" variant="success" onPress={() => router.push(`/meet/${e.id}`)} />
+                ) : null}
                 {open && can(visit ? 'visits' : 'meetings', 'edit') ? <Button title="Outcome" small variant="success" icon="check" onPress={() => setOutcomeFor(e)} /> : null}
               </View>
             </Card>

@@ -1,3 +1,4 @@
+import { registerGlobals } from '@livekit/react-native';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { router, Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
@@ -10,6 +11,7 @@ import { AuthProvider, useAuth } from '@/lib/auth';
 import { listenForPush, registerBackgroundHandler } from '@/lib/push';
 
 registerBackgroundHandler();
+registerGlobals(); // WebRTC for Darpann Meet video calls
 SplashScreen.preventAutoHideAsync().catch(() => null);
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 30_000 } } });
@@ -18,6 +20,8 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, sta
 function appRoute(path: string): string {
   const lead = /^\/leads\/(\d+)/.exec(path);
   if (lead) return `/lead/${lead[1]}`;
+  const meet = /^\/meet\/(\d+)/.exec(path);
+  if (meet) return `/meet/${meet[1]}`;
   if (path.startsWith('/followups')) return '/followups';
   if (path.startsWith('/visits') || path.startsWith('/meetings')) return '/schedule';
   if (path.startsWith('/leads')) return '/leads';
@@ -60,6 +64,7 @@ function RootNavigator() {
           <Stack.Screen name="lead/[id]" options={{ title: 'Lead' }} />
           <Stack.Screen name="lead/new" options={{ title: 'New lead', presentation: 'modal' }} />
           <Stack.Screen name="notifications" options={{ title: 'Notifications' }} />
+          <Stack.Screen name="meet/[id]" options={{ headerShown: false, presentation: 'fullScreenModal', gestureEnabled: false }} />
         </Stack.Protected>
         <Stack.Protected guard={!signedIn}>
           <Stack.Screen name="login" options={{ headerShown: false }} />

@@ -30,7 +30,7 @@ async function request<T>(method: string, url: string, body?: unknown, init?: Re
     ...init,
   });
   if (res.status === 401 && typeof window !== "undefined" && !url.startsWith("/api/auth/login")
-      && !window.location.pathname.startsWith("/login") && !window.location.pathname.startsWith("/f/")) {
+      && !window.location.pathname.startsWith("/login") && !window.location.pathname.startsWith("/f/") && !window.location.pathname.startsWith("/join/")) {
     window.location.assign(`/login?expired=1&next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
   }
   const ct = res.headers.get("content-type") || "";

@@ -4,14 +4,19 @@ const BACKEND_URL = process.env.BACKEND_URL || "http://127.0.0.1:8000";
 const isDev = process.env.NODE_ENV !== "production";
 
 // Content-Security-Policy: only our own scripts/API; images may come from https (company logos, QR codes).
-const csp = (frameAncestors: string) => [
+// Darpann Meet media server (LiveKit Cloud by default; set NEXT_PUBLIC_LIVEKIT_HOST for a self-hosted one)
+const LIVEKIT_HOSTS = ["wss://*.livekit.cloud", "https://*.livekit.cloud",
+  ...(process.env.NEXT_PUBLIC_LIVEKIT_HOST ? [`wss://${process.env.NEXT_PUBLIC_LIVEKIT_HOST}`, `https://${process.env.NEXT_PUBLIC_LIVEKIT_HOST}`] : [])];
+
+const csp = (frameAncestors: string, video = false) => [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
   // Firebase Cloud Messaging token registration
-  `connect-src 'self' https://fcmregistrations.googleapis.com https://firebaseinstallations.googleapis.com https://firebase.googleapis.com${isDev ? " ws: wss:" : ""}`,
+  `connect-src 'self' https://fcmregistrations.googleapis.com https://firebaseinstallations.googleapis.com https://firebase.googleapis.com${video ? ` ${LIVEKIT_HOSTS.join(" ")}` : ""}${isDev ? " ws: wss:" : ""}`,
+  ...(video ? ["media-src 'self' blob: mediastream:"] : []),
   "worker-src 'self'",
   "manifest-src 'self'",
   "frame-src 'self'",
@@ -22,10 +27,13 @@ const csp = (frameAncestors: string) => [
   ...(isDev ? [] : ["upgrade-insecure-requests"]),
 ].join("; ");
 
-const common = [
+const common = (video = false) => [
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" },
+  // only the video call pages may use the camera, microphone and screen sharing
+  { key: "Permissions-Policy", value: video
+    ? "camera=(self), microphone=(self), display-capture=(self), autoplay=(self), geolocation=(), payment=()"
+    : "camera=(), microphone=(), geolocation=(), payment=()" },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
   ...(isDev ? [] : [{ key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" }]),
 ];
@@ -41,9 +49,12 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       // the CRM itself can never be framed (clickjacking)
-      { source: "/((?!f/|api/).*)", headers: [...common, { key: "X-Frame-Options", value: "DENY" }, { key: "Content-Security-Policy", value: csp("'none'") }] },
+      { source: "/((?!f/|api/|meet/|join/).*)", headers: [...common(), { key: "X-Frame-Options", value: "DENY" }, { key: "Content-Security-Policy", value: csp("'none'") }] },
       // hosted public forms are meant to be embedded on the company website
-      { source: "/f/:path*", headers: [...common, { key: "Content-Security-Policy", value: csp("*") }] },
+      { source: "/f/:path*", headers: [...common(), { key: "Content-Security-Policy", value: csp("*") }] },
+      // Darpann Meet video calls (staff /meet/[id], guests /join/[token])
+      ...["/meet/:path*", "/join/:path*"].map((source) => ({ source,
+        headers: [...common(true), { key: "X-Frame-Options", value: "DENY" }, { key: "Content-Security-Policy", value: csp("'none'", true) }] })),
     ];
   },
   // Our only images are small static brand PNGs; serve them directly. (The /_next/image optimizer

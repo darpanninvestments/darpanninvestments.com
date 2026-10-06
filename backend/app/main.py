@@ -13,7 +13,7 @@ from .security import COOKIE_NAME
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 init_models()  # reflect Prisma-managed tables before routers import models
 
-from .routers import admin, auth, data_io, documents, forms, insights, leads, masters, push, sales, system  # noqa: E402
+from .routers import admin, auth, data_io, documents, forms, insights, leads, masters, push, sales, system, video  # noqa: E402
 from .services import scheduler  # noqa: E402
 
 
@@ -103,3 +103,5 @@ app.include_router(insights.router)
 app.include_router(data_io.router)
 app.include_router(system.router)
 app.include_router(push.router)
+app.include_router(video.router)
+app.include_router(video.public)

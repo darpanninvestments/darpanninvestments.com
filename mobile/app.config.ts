@@ -33,7 +33,10 @@ const config: ExpoConfig = {
         'UIInterfaceOrientationPortrait', 'UIInterfaceOrientationPortraitUpsideDown',
         'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight',
       ],
-      UIBackgroundModes: pushEnabled ? ['remote-notification'] : [],
+      NSCameraUsageDescription: 'Darpann CRM uses the camera for video meetings with your clients.',
+      NSMicrophoneUsageDescription: 'Darpann CRM uses the microphone for video meetings with your clients.',
+      // 'audio' keeps a video meeting's sound going when the app is briefly in the background
+      UIBackgroundModes: ['audio', ...(pushEnabled ? ['remote-notification'] : [])],
     },
     entitlements: pushEnabled ? { 'aps-environment': 'production' } : undefined,
   },
@@ -46,7 +49,12 @@ const config: ExpoConfig = {
       monochromeImage: './assets/images/adaptive-monochrome.png',
     },
     ...(androidFirebase ? { googleServicesFile: './google-services.json' } : {}),
-    permissions: ['android.permission.POST_NOTIFICATIONS'],
+    permissions: [
+      'android.permission.POST_NOTIFICATIONS',
+      // Darpann Meet video calls
+      'android.permission.CAMERA', 'android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS',
+      'android.permission.BLUETOOTH_CONNECT', 'android.permission.ACCESS_NETWORK_STATE', 'android.permission.INTERNET',
+    ],
     predictiveBackGestureEnabled: false,
   },
   web: { output: 'static', favicon: './assets/images/favicon.png' },
@@ -54,6 +62,12 @@ const config: ExpoConfig = {
     'expo-router',
     ['expo-splash-screen', { backgroundColor: '#0F1B3D', image: './assets/images/splash-logo.png', imageWidth: 220 }],
     'expo-secure-store',
+    // Darpann Meet: WebRTC video calls (LiveKit)
+    ['@livekit/react-native-expo-plugin', { android: { audioType: 'communication' } }],
+    ['@config-plugins/react-native-webrtc', {
+      cameraPermission: 'Darpann CRM uses the camera for video meetings with your clients.',
+      microphonePermission: 'Darpann CRM uses the microphone for video meetings with your clients.',
+    }],
     // React Native Firebase is always linked on iOS, and requires dynamic frameworks
     ['expo-build-properties', { ios: { useFrameworks: 'dynamic' } }],
     ...(pushEnabled ? ['@react-native-firebase/app', '@react-native-firebase/messaging'] : []),
