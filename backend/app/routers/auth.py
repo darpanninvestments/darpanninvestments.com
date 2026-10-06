@@ -87,7 +87,8 @@ def _check_account_state(db: Session, user):
             raise HTTPException(403, "Your company account is inactive. Contact your administrator.")
 
 
-def _start_session(db: Session, user, request: Request, response: Response, remember: bool, method: str) -> dict:
+def _start_session(db: Session, user, request: Request, response: Response, remember: bool, method: str,
+                   mobile: bool = False) -> dict:
     ip = client_ip(request)
     known_ip = ip == user.last_login_ip or db.scalar(select(M.UserSession.id).where(
         M.UserSession.user_id == user.id, M.UserSession.ip == ip).limit(1))
@@ -98,12 +99,14 @@ def _start_session(db: Session, user, request: Request, response: Response, reme
 <p style="color:#444;font-size:14px">IP: {html.escape(ip)}<br>Device: {html.escape(agent)}<br>Time: {local_time(utcnow())}</p>
 <p style="color:#666;font-size:13px">If this was you, no action is needed. If not, open your Profile in the CRM, go to Security,
 sign out all other sessions, then tell your administrator.</p>""")
-    token, max_age = create_session(db, user, request)
+    token, max_age = create_session(db, user, request, mobile=mobile)
     user.failed_login_count, user.locked_until = 0, None
     user.last_login_at, user.last_login_ip = utcnow(), client_ip(request)
     audit(db, None, "login", "users", user.id, f"{user.email} signed in ({method})", company_id=user.company_id,
           request=request, user_id=user.id)
     db.commit()
+    if mobile:  # native apps keep the token in the device's secure storage (Keychain / Keystore), not a cookie
+        return {"ok": True, "token": token, "expires_in": max_age}
     response.set_cookie(COOKIE_NAME, token, httponly=True, samesite="lax", secure=settings.secure_cookies,
                         max_age=max_age if remember else None, path="/")
     response.delete_cookie(OTP_COOKIE, path="/api/auth")
@@ -139,10 +142,12 @@ def login(request: Request, response: Response, email: str = Body(..., max_lengt
     return _start_session(db, user, request, response, remember, "password")
 
 
-def _send_code(db: Session, request: Request, email: str, purpose: str, response: Response | None = None):
+def _send_code(db: Session, request: Request, email: str, purpose: str, response: Response | None = None,
+               nonce: str = "") -> None:
+    """nonce binds the code to the requester: browsers get it as an httpOnly cookie, the mobile app in the
+    response body (it must send it back with the code)."""
     ip_email_limit.hit(client_ip(request))
-    nonce = ""
-    if response is not None:  # always set, even for unknown emails, so the response reveals nothing
+    if response is not None and not nonce:  # always set, even for unknown emails, so the response reveals nothing
         nonce = secrets.token_urlsafe(24)
         response.set_cookie(OTP_COOKIE, nonce, httponly=True, samesite="strict", secure=settings.secure_cookies,
                             max_age=15 * 60, path="/api/auth")
@@ -170,7 +175,7 @@ def _send_code(db: Session, request: Request, email: str, purpose: str, response
 If this wasn't you, ignore this email – your account stays safe. Never share this code with anyone.</p>""")
 
 
-def _consume_code(db: Session, request: Request, email: str, code: str, purpose: str):
+def _consume_code(db: Session, request: Request, email: str, code: str, purpose: str, challenge: str | None = None):
     otp_verify_limit.hit(client_ip(request))
     user = _find_user(db, email)
     purposes = [purpose, "login_cli"] if purpose == "login" else [purpose]
@@ -179,7 +184,7 @@ def _consume_code(db: Session, request: Request, email: str, code: str, purpose:
         M.OtpToken.expires_at > utcnow(), M.OtpToken.attempts < 5).order_by(M.OtpToken.id.desc()))) if user else []
     if not tokens:
         raise HTTPException(400, "Invalid or expired code. Request a new one.")
-    cookie_nonce = request.cookies.get(OTP_COOKIE, "")
+    cookie_nonce = challenge or request.cookies.get(OTP_COOKIE, "")
     for otp in tokens:
         # emailed sign-in codes only work in the browser that requested them; console (CLI) codes are unbound
         nonce = cookie_nonce if otp.purpose == "login" else ""
@@ -198,18 +203,28 @@ def _consume_code(db: Session, request: Request, email: str, code: str, purpose:
 
 @router.post("/login-code")
 def request_login_code(request: Request, response: Response, email: str = Body(..., embed=True, max_length=191),
-                       db: Session = Depends(get_db)):
-    """Passwordless sign-in: email a one-time 6-digit code, bound to this browser."""
+                       client: str | None = Body(None, embed=True), db: Session = Depends(get_db)):
+    """Passwordless sign-in: email a one-time 6-digit code, bound to this browser (cookie) or app (challenge)."""
+    out = {"ok": True, "message": "If the email is registered, a sign-in code has been sent."}
+    if client == "mobile":
+        challenge = secrets.token_urlsafe(24)  # returned for every email, so it reveals nothing
+        _send_code(db, request, email, "login", nonce=challenge)
+        return {**out, "challenge": challenge}
     _send_code(db, request, email, "login", response)
-    return {"ok": True, "message": "If the email is registered, a sign-in code has been sent."}
+    return out
 
 
 @router.post("/login-code/verify")
 def verify_login_code(request: Request, response: Response, email: str = Body(..., max_length=191),
-                      code: str = Body(..., max_length=12), remember: bool = Body(False), db: Session = Depends(get_db)):
-    user = _consume_code(db, request, email, code, "login")
+                      code: str = Body(..., max_length=12), remember: bool = Body(False),
+                      client: str | None = Body(None), challenge: str | None = Body(None, max_length=64),
+                      db: Session = Depends(get_db)):
+    mobile = client == "mobile"
+    if mobile and not challenge:
+        raise HTTPException(400, "Missing sign-in challenge. Request a new code.")
+    user = _consume_code(db, request, email, code, "login", challenge=challenge if mobile else None)
     _check_account_state(db, user)
-    return _start_session(db, user, request, response, remember, "email code")
+    return _start_session(db, user, request, response, remember, "mobile app" if mobile else "email code", mobile=mobile)
 
 
 @router.post("/check-password")

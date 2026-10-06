@@ -92,17 +92,22 @@ class RateLimiter:
             self.hits = {k: v for k, v in self.hits.items() if v and now - v[-1] < self.window}
 
 
-def create_session(db: Session, user, request: Request) -> tuple[str, int]:
+MOBILE_SESSION_DAYS = 30  # phone apps stay signed in (still revocable from Profile/Users)
+
+
+def create_session(db: Session, user, request: Request, mobile: bool = False) -> tuple[str, int]:
     token_id = secrets.token_hex(24)
-    hours = settings.access_token_hours
+    hours = MOBILE_SESSION_DAYS * 24 if mobile else settings.access_token_hours
     exp = utcnow() + timedelta(hours=hours)
     db.add(M.UserSession(
         user_id=user.id, token_id=token_id, expires_at=exp, last_seen_at=utcnow(),
         ip=request.client.host if request.client else None,
         user_agent=(request.headers.get("user-agent") or "")[:500],
     ))
-    token = jwt.encode({"sub": str(user.id), "sid": token_id, "exp": exp + timedelta(minutes=1)},
-                       settings.jwt_secret, algorithm="HS256")
+    claims = {"sub": str(user.id), "sid": token_id, "exp": exp + timedelta(minutes=1)}
+    if mobile:
+        claims["mob"] = 1
+    token = jwt.encode(claims, settings.jwt_secret, algorithm="HS256")
     return token, hours * 3600
 
 
@@ -156,7 +161,8 @@ def get_ctx(request: Request, db: Session = Depends(get_db)) -> Ctx:
     now = utcnow()
     if not sess or sess.revoked_at or sess.expires_at < now:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session expired")
-    if (now - sess.last_seen_at).total_seconds() > settings.session_idle_minutes * 60:
+    idle_limit = MOBILE_SESSION_DAYS * 86400 if payload.get("mob") else settings.session_idle_minutes * 60
+    if (now - sess.last_seen_at).total_seconds() > idle_limit:
         sess.revoked_at = now
         db.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Signed out after inactivity")

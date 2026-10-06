@@ -24,11 +24,11 @@ def my_devices(db: Session = Depends(get_db), ctx: Ctx = Depends(get_ctx)):
 
 @router.post("/devices")
 def register_device(request: Request, token: str = Body(..., embed=True, min_length=20, max_length=512),
-                    platform: str | None = Body(None, embed=True), db: Session = Depends(get_db),
-                    ctx: Ctx = Depends(get_ctx)):
+                    platform: str | None = Body(None, embed=True), kind: str = Body("web", embed=True),
+                    db: Session = Depends(get_db), ctx: Ctx = Depends(get_ctx)):
     if not push.web_config():
         raise HTTPException(400, "Push notifications are not configured on the server")
-    push.register(db, ctx.id, token, platform, request.headers.get("user-agent"))
+    push.register(db, ctx.id, token, platform, request.headers.get("user-agent"), kind)
     audit(db, ctx, "push_register", "users", ctx.id, f"Enabled push on {platform or 'a device'}", request=request)
     db.commit()
     return {"ok": True}
