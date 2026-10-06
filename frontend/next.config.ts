@@ -10,7 +10,10 @@ const csp = (frameAncestors: string) => [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  `connect-src 'self'${isDev ? " ws: wss:" : ""}`,
+  // Firebase Cloud Messaging token registration
+  `connect-src 'self' https://fcmregistrations.googleapis.com https://firebaseinstallations.googleapis.com https://firebase.googleapis.com${isDev ? " ws: wss:" : ""}`,
+  "worker-src 'self'",
+  "manifest-src 'self'",
   "frame-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",

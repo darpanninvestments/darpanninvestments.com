@@ -35,6 +35,15 @@ class Settings(BaseSettings):
     app_timezone: str = "Asia/Kolkata"  # times written into notifications, emails and timelines
     cron_secret: str = ""  # protects /api/cron/reminders (Vercel Cron sends "Authorization: Bearer <CRON_SECRET>")
 
+    # Firebase Cloud Messaging (push notifications). Web config + VAPID key are public; the service account is secret.
+    firebase_api_key: str = ""
+    firebase_auth_domain: str = ""
+    firebase_project_id: str = ""
+    firebase_messaging_sender_id: str = ""
+    firebase_app_id: str = ""
+    firebase_vapid_key: str = ""
+    firebase_service_account: str = ""  # service-account JSON, raw or base64-encoded
+
     seed_admin_email: str = ""
     seed_admin_password: str = ""
 

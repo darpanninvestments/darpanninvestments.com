@@ -32,6 +32,7 @@ TABLES = {
     "Form": "forms", "FormSubmission": "form_submissions", "Notification": "notifications",
     "ImportJob": "import_jobs", "ExportLog": "export_logs", "AuditLog": "audit_logs",
     "SavedView": "saved_views", "DashboardLayout": "dashboard_layouts", "MessageTemplate": "message_templates",
+    "PushDevice": "push_devices",
 }
 
 M = SimpleNamespace()  # M.Lead, M.User, ...

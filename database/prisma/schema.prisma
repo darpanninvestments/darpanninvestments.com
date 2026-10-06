@@ -827,3 +827,18 @@ model MessageTemplate {
   @@index([company_id])
   @@map("message_templates")
 }
+
+/// Browsers / phones registered for Firebase Cloud Messaging push notifications
+model PushDevice {
+  id           Int       @id @default(autoincrement())
+  user_id      Int
+  token        String    @unique @db.VarChar(512)
+  platform     String?   @db.VarChar(32)
+  user_agent   String?   @db.VarChar(500)
+  created_at   DateTime  @default(now())
+  last_seen_at DateTime  @default(now())
+  failed_at    DateTime?
+
+  @@index([user_id])
+  @@map("push_devices")
+}

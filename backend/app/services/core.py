@@ -9,6 +9,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..db import M, utcnow
+from . import push
 from .email import send_email_async
 
 log = logging.getLogger("crm")
@@ -57,6 +58,7 @@ def notify(db: Session, user_id: int | None, title: str, body: str = "", *, type
     n = M.Notification(user_id=user_id, company_id=company_id, type=type, title=title[:255], body=body,
                        link=link)
     db.add(n)
+    push.push_to_user(db, user_id, title, body, link, type)  # Firebase web push to the user's devices
     if email or user_wants_email(db, user_id, type):
         user = db.get(M.User, user_id)
         if user and user.email and user.is_active:

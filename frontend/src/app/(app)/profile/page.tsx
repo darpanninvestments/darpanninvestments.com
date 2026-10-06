@@ -11,6 +11,7 @@ import { fmtDateTime, fromNow } from "@/lib/utils";
 import { Avatar, Badge, Button, Card, Empty, Field, IconButton, Input, KeyValue, Loading, PageHeader, Tabs, useConfirm } from "@/components/ui";
 import { PasswordInput, PasswordStrength } from "@/components/password";
 import { describeAgent } from "@/components/admin";
+import { PushSettings } from "@/components/push-settings";
 
 const EMAIL_TYPES: { value: string; label: string; desc: string }[] = [
   { value: "assignment", label: "Lead assigned to me", desc: "When a lead or client is assigned or re-assigned to you" },
@@ -209,6 +210,8 @@ function NotificationsTab({ me }: { me: Me }) {
   });
   const toggle = (v: string, on: boolean) => setSel((x) => (on ? [...x, v] : x.filter((y) => y !== v)));
   return (
+    <div className="space-y-4">
+    <PushSettings me={me} />
     <Card title="Email notifications" actions={<>
       <Button size="xs" variant="ghost" onClick={() => setSel(EMAIL_TYPES.map((t) => t.value))}>All</Button>
       <Button size="xs" variant="ghost" onClick={() => setSel([])}>None</Button>
@@ -227,5 +230,6 @@ function NotificationsTab({ me }: { me: Me }) {
       </div>
       <Button className="mt-4" icon={<Save className="h-4 w-4" />} loading={save.isPending} onClick={() => save.mutate()}>Save preferences</Button>
     </Card>
+    </div>
   );
 }

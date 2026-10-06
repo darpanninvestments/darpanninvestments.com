@@ -67,6 +67,22 @@ Re-apply defaults for system roles: `.venv/bin/python seed.py --reset-permission
 * **Reminders/escalations** – a background loop in the API sends in-app + email reminders for follow-ups,
   visits and meetings, and escalates overdue follow-ups to the TL/manager (Settings → Automation).
 
+## Push notifications (Firebase Cloud Messaging)
+Every in-app notification (new lead, assignment, follow-up / visit / meeting reminders, escalations, conversions,
+form submissions, imports) is also sent as a web push to each device the user turned push on for.
+
+1. Create a Firebase project → **Add app → Web**. Copy the config values into `FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`,
+   `FIREBASE_PROJECT_ID`, `FIREBASE_MESSAGING_SENDER_ID`, `FIREBASE_APP_ID`.
+2. Project settings → **Cloud Messaging → Web Push certificates → Generate key pair** → `FIREBASE_VAPID_KEY`.
+3. Project settings → **Service accounts → Generate new private key** → put the JSON (or its base64) in
+   `FIREBASE_SERVICE_ACCOUNT`. This is a secret – never commit it.
+4. Restart / redeploy. Users turn push on in **Profile → Notifications** (or the banner shown once after sign-in),
+   pick which notification types they want, and can test with **Send test**.
+
+Notes: works in Chrome, Edge, Firefox and Safari on desktop and Android. On iPhone/iPad (iOS 16.4+) the user must first
+**Share → Add to Home Screen** and open the CRM from that icon. Signing out removes the device; dead tokens are cleaned
+up automatically.
+
 ## Deploy to Vercel
 One Vercel project, two **Services** (see `vercel.json`): `frontend` (Next.js) and `backend` (FastAPI).
 `/api/*` goes to the backend, everything else to the frontend, functions run in Singapore (`sin1`) next to TiDB.
@@ -87,6 +103,7 @@ One Vercel project, two **Services** (see `vercel.json`): `frontend` (Next.js) a
    | `APP_URL` | your public URL, e.g. `https://crm.darpanninvestments.com` (optional – defaults to the Vercel production URL) |
    | `CRON_SECRET` | random string (protects `/api/cron/reminders`) |
    | `BLOB_READ_WRITE_TOKEN` | from step 2 |
+   | `FIREBASE_*` (7 variables) | see "Push notifications" above |
 4. Deploy. Sign in with your email code.
 
 **Reminders on Vercel:** there is no always-on process, so follow-up/visit/meeting reminders and escalations run

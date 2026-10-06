@@ -9,6 +9,8 @@ export const metadata: Metadata = {
   title: { default: "Darpann CRM", template: "%s · Darpann CRM" },
   description: "Darpann Investments – Real Estate CRM",
   robots: { index: false, follow: false },
+  appleWebApp: { capable: true, title: "Darpann CRM", statusBarStyle: "default" },
+  icons: { apple: "/apple-touch-icon.png" },
 };
 
 export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#0f1b3d" };

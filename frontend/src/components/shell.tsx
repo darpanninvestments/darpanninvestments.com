@@ -1,15 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
-  BarChart3, Bell, Building, Building2, CalendarCheck, CalendarClock, ChevronDown, ClipboardList, FileText, FolderKanban, FormInput, Home, KeyRound, LayoutDashboard, LayoutGrid, LogOut, MapPin, Plus, Search, Settings, ShieldCheck, Upload, UserCircle, UserPlus, UserSquare2, Users, Workflow, X,
+  BarChart3, Bell, BellRing, Building, Building2, CalendarCheck, CalendarClock, ChevronDown, ClipboardList, FileText, FolderKanban, FormInput, Home, KeyRound, LayoutDashboard, LayoutGrid, LogOut, MapPin, Plus, Search, Settings, ShieldCheck, Upload, UserCircle, UserPlus, UserSquare2, Users, Workflow, X,
 } from "lucide-react";
 import { api, type Row } from "@/lib/api";
+import { disablePush, enablePush, getPushConfig, pushSupported, refreshPushToken, storedPushToken } from "@/lib/push";
 import { useAuth } from "@/lib/auth";
 import { cn, fromNow } from "@/lib/utils";
 import { Avatar, Loading, Menu, MenuItem } from "./ui";
@@ -236,7 +237,7 @@ function UserMenu() {
   const { me } = useAuth();
   const router = useRouter();
   const qc = useQueryClient();
-  const logout = async () => { try { await api.post("/api/auth/logout"); } finally { qc.clear(); router.replace("/login"); } };
+  const logout = async () => { try { await disablePush(); await api.post("/api/auth/logout"); } finally { qc.clear(); router.replace("/login"); } };
   return (
     <Menu trigger={(t) => (
       <button type="button" onClick={t} className="flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-slate-100">
@@ -297,7 +298,7 @@ function MobileNav() {
   const overdue = counters.data?.overdue ?? 0;
   const close = () => setSheet(null);
   const go = (href: string) => { close(); router.push(href); };
-  const logout = async () => { try { await api.post("/api/auth/logout"); } finally { qc.clear(); router.replace("/login"); } };
+  const logout = async () => { try { await disablePush(); await api.post("/api/auth/logout"); } finally { qc.clear(); router.replace("/login"); } };
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
   const tabs = [
     { href: "/", label: "Home", icon: LayoutDashboard, show: can("dashboard") },
@@ -387,6 +388,45 @@ function MobileNav() {
   );
 }
 
+const PROMPT_KEY = "crm.pushPrompt";
+
+/** One-time, dismissible invitation to enable push on this device; also keeps the token fresh. */
+function PushPrompt() {
+  const qc = useQueryClient();
+  const [hidden, setHidden] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const cfg = useQuery({ queryKey: ["push-config"], queryFn: getPushConfig, staleTime: 10 * 60_000, retry: false });
+  const eligible = useSyncExternalStore(() => () => {}, () => {
+    try {
+      return pushSupported() && Notification.permission === "default" && !storedPushToken() && !localStorage.getItem(PROMPT_KEY);
+    } catch { return false; }
+  }, () => false);
+  useEffect(() => {
+    refreshPushToken().catch(() => null);
+    if (!("serviceWorker" in navigator)) return;
+    const onMsg = (e: MessageEvent) => { if (e.data?.type === "crm-push") qc.invalidateQueries({ queryKey: ["notifications"] }); };
+    navigator.serviceWorker.addEventListener("message", onMsg);
+    return () => navigator.serviceWorker.removeEventListener("message", onMsg);
+  }, [qc]);
+  if (hidden || !eligible || !cfg.data?.enabled) return null;
+  const dismiss = () => { try { localStorage.setItem(PROMPT_KEY, "dismissed"); } catch { /* ignore */ } setHidden(true); };
+  return (
+    <div className="mb-4 flex flex-col gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900 sm:flex-row sm:items-center">
+      <BellRing className="hidden h-5 w-5 shrink-0 sm:block" />
+      <p className="flex-1">Turn on push notifications to get new leads, follow-up and visit reminders instantly on this device.</p>
+      <div className="flex gap-2">
+        <button type="button" onClick={dismiss} className="rounded-lg px-3 py-1.5 font-medium text-blue-700 hover:bg-blue-100">Not now</button>
+        <button type="button" disabled={busy} onClick={async () => {
+          setBusy(true);
+          try { await enablePush(); toast.success("Push notifications turned on"); setHidden(true); }
+          catch (e) { toast.error((e as Error).message); dismiss(); }
+          finally { setBusy(false); }
+        }} className="rounded-lg bg-primary px-3 py-1.5 font-medium text-white hover:bg-primary-hover disabled:opacity-60">Turn on</button>
+      </div>
+    </div>
+  );
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const { me, loading } = useAuth();
   const [searchOpen, setSearchOpen] = useState(false);
@@ -420,7 +460,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <button type="button" onClick={() => setSearchOpen(false)} className="h-10 px-2 text-sm font-medium text-primary">Cancel</button>
           </div>
         )}
-        <main className="flex-1 overflow-y-auto px-3 pb-[calc(env(safe-area-inset-bottom)+6rem)] pt-4 sm:px-6 sm:pt-5 lg:pb-6">{children}</main>
+        <main className="flex-1 overflow-y-auto px-3 pb-[calc(env(safe-area-inset-bottom)+6rem)] pt-4 sm:px-6 sm:pt-5 lg:pb-6"><PushPrompt />{children}</main>
       </div>
       <MobileNav />
     </div>
