@@ -58,8 +58,8 @@ def _send(tokens: list[str], title: str, body: str, link: str | None, type: str)
     msg = messaging.MulticastMessage(
         tokens=tokens,
         data={"title": title[:200], "body": (body or "")[:500], "link": url, "type": type, "tag": f"{type}"},
-        webpush=messaging.WebpushConfig(headers={"Urgency": "high", "TTL": "86400"},
-                                        fcm_options=messaging.WebpushFCMOptions(link=url)),
+        # our service worker opens data.link on click (Firebase's fcm_options.link would also require https)
+        webpush=messaging.WebpushConfig(headers={"Urgency": "high", "TTL": "86400"}),
     )
     res = messaging.send_each_for_multicast(msg, app=_firebase())
     dead = [t for t, r in zip(tokens, res.responses) if not r.success and isinstance(
