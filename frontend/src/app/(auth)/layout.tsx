@@ -9,7 +9,7 @@ const FEATURES = [
 ];
 
 const TRUST = [
-  { icon: Fingerprint, text: "Passwordless one-time codes" },
+  { icon: Fingerprint, text: "Password or one-time code sign-in" },
   { icon: ShieldCheck, text: "Role-based access" },
   { icon: ScrollText, text: "Full audit trail" },
 ];

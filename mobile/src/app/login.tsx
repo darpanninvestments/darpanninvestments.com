@@ -14,7 +14,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const LOGO_RATIO = 1280 / 398; // full Darpann logo (tower + wordmark)
 
 const TRUST: { icon: IconName; text: string }[] = [
-  { icon: 'shield', text: 'Passwordless sign-in' },
+  { icon: 'shield', text: 'Secure sign-in' },
   { icon: 'bell', text: 'Instant lead alerts' },
   { icon: 'leads', text: 'Your leads, anywhere' },
 ];
@@ -28,7 +28,11 @@ export default function LoginScreen() {
   const { signIn } = useAuth();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const [step, setStep] = useState<'email' | 'code'>('email');
+  // email/code = one-time code sign-in; password = email + password; forgot/reset = new password with an emailed code
+  const [step, setStep] = useState<'email' | 'code' | 'password' | 'forgot' | 'reset'>('email');
+  const [passwordOn, setPasswordOn] = useState(false);
+  const [password, setPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [challenge, setChallenge] = useState('');
@@ -47,6 +51,14 @@ export default function LoginScreen() {
   const logoW = wide ? Math.min(width * 0.32, 440) : card ? Math.min(width * 0.47, 480) : compact ? Math.min(width * 0.66, 260) : Math.min(width * 0.88, 460);
   const cardW = Math.min(width - 2 * Math.max(28, width * 0.07), 760);
   const fs = (n: number) => Math.round(n * k);
+
+  // the server decides which sign-in methods are offered; password comes first when it is on
+  useEffect(() => {
+    api.get<{ password_login_enabled: boolean }>('/api/auth/config')
+      .then((c) => { if (c.password_login_enabled) { setPasswordOn(true); setStep((st) => (st === 'email' ? 'password' : st)); } })
+      .catch(() => null);
+  }, []);
+  const go = (to: typeof step) => { setStep(to); setError(''); setCode(''); setPassword(''); setNewPassword(''); };
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -74,6 +86,68 @@ export default function LoginScreen() {
       await signIn(r.token);
     } catch (e) { setError((e as Error).message); setCode(''); setBusy(false); }
   };
+
+  const cleanEmail = () => {
+    const clean = email.trim().toLowerCase();
+    if (!EMAIL_RE.test(clean)) { setError('Enter a valid work email address'); return null; }
+    return clean;
+  };
+
+  const signInWithPassword = async (pw = password) => {
+    const clean = cleanEmail();
+    if (!clean) return;
+    if (!pw) return setError('Enter your password');
+    setError(''); setBusy(true);
+    try {
+      const r = await api.post<{ token?: string }>('/api/auth/login', { email: clean, password: pw, client: 'mobile' });
+      if (!r.token) throw new Error('This server does not support app sign-in yet. Please update the CRM server.');
+      await signIn(r.token);
+    } catch (e) { setError((e as Error).message); setPassword(''); setBusy(false); }
+  };
+
+  const sendReset = async () => {
+    const clean = cleanEmail();
+    if (!clean) return;
+    setError(''); setBusy(true);
+    try {
+      await api.post('/api/auth/forgot-password', { email: clean });
+      setEmail(clean); setCode(''); setNewPassword(''); setStep('reset'); setCooldown(60);
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+
+  const resetPassword = async () => {
+    if (code.length !== 6) return setError('Enter the 6-digit code from the email');
+    if (newPassword.length < 8) return setError('Use at least 8 characters with letters and numbers');
+    setError(''); setBusy(true);
+    try {
+      await api.post('/api/auth/reset-password', { email, code, new_password: newPassword });
+      await signInWithPassword(newPassword);
+    } catch (e) { setError((e as Error).message); setBusy(false); }
+  };
+
+  const h1 = [styles.h1, { fontSize: compact ? 24 : tablet ? 32 : 28 }];
+  const para = [styles.p, { fontSize: fs(15), lineHeight: fs(22) }];
+  const field = [styles.input, { minHeight: 54 * k, fontSize: fs(17) }];
+  const emailInput = (submit: 'code' | 'reset' | 'next') => (<>
+    <Text style={[styles.label, { fontSize: fs(13) }]}>Work email</Text>
+    <Input value={email} onChangeText={(v) => { setEmail(v); if (error) setError(''); }} placeholder="you@darpanninvestments.com"
+      keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" textContentType="username"
+      returnKeyType={submit === 'next' ? 'next' : 'send'} accessibilityLabel="Work email" style={field}
+      onSubmitEditing={() => { if (submit === 'code') sendCode(); else if (submit === 'reset') sendReset(); }} />
+  </>);
+  const methodTabs = passwordOn ? (
+    <View style={styles.tabs} accessibilityRole="tablist">
+      {([['password', 'Password'], ['email', 'Email code']] as const).map(([to, label]) => {
+        const on = (step === 'password') === (to === 'password');
+        return (
+          <Pressable key={to} onPress={() => go(to)} accessibilityRole="tab" accessibilityState={{ selected: on }}
+            style={[styles.tab, { minHeight: 42 * k }, on && styles.tabOn]}>
+            <Text style={[styles.tabText, { fontSize: fs(14) }, on && { color: C.primary }]}>{label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  ) : null;
 
   const brand = (
     <View style={[styles.brand, wide ? styles.brandWide : card ? { paddingBottom: 40 * k } : { paddingTop: insets.top + (compact ? 16 : 36), paddingBottom: compact ? 26 : 44 }]}>
@@ -104,13 +178,59 @@ export default function LoginScreen() {
   const form = (
     <View style={[styles.form, card ? [styles.formCard, { width: cardW, padding: 36 * k }] : wide ? { maxWidth: 440, alignSelf: 'center' } : null]}>
       <View style={[styles.iconBox, { width: 50 * k, height: 50 * k, borderRadius: 15 * k }]}><Icon name={step === 'email' ? 'mail' : 'shield'} size={fs(22)} color={C.gold} /></View>
-      {step === 'email' ? (<>
-        <Text style={[styles.h1, { fontSize: compact ? 24 : tablet ? 32 : 28 }]}>Sign in</Text>
-        <Text style={[styles.p, { fontSize: fs(15), lineHeight: fs(22) }]}>Enter your work email and we&apos;ll send you a one-time code. No password needed.</Text>
-        <Text style={[styles.label, { fontSize: fs(13) }]}>Work email</Text>
-        <Input value={email} onChangeText={(v) => { setEmail(v); if (error) setError(''); }} placeholder="you@darpanninvestments.com"
-          keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" textContentType="username"
-          returnKeyType="send" onSubmitEditing={sendCode} accessibilityLabel="Work email" style={[styles.input, { minHeight: 54 * k, fontSize: fs(17) }]} />
+      {step === 'password' ? (<>
+        <Text style={h1}>Sign in</Text>
+        <Text style={para}>Use your work email and password, or switch to a one-time email code.</Text>
+        {methodTabs}
+        {emailInput('next')}
+        <Text style={[styles.label, { fontSize: fs(13), marginTop: 14 }]}>Password</Text>
+        <Input value={password} onChangeText={(v) => { setPassword(v); if (error) setError(''); }} secureTextEntry autoCapitalize="none"
+          autoCorrect={false} autoComplete="current-password" textContentType="password" returnKeyType="go"
+          onSubmitEditing={() => signInWithPassword()} accessibilityLabel="Password" style={field} />
+        {error ? <Text style={styles.error}>{error}</Text> : null}
+        <Button title="Sign in" icon="arrowRight" loading={busy} disabled={!email.trim() || !password} onPress={() => signInWithPassword()} style={[styles.cta, { minHeight: 54 * k }]} textSize={fs(16)} />
+        <View style={[styles.row, { justifyContent: 'center' }]}>
+          <Pressable onPress={() => go('forgot')} hitSlop={12} accessibilityRole="button">
+            <Text style={[styles.link, { fontSize: fs(15) }]}>Forgot / set password</Text>
+          </Pressable>
+        </View>
+      </>) : step === 'forgot' ? (<>
+        <Text style={h1}>Set a new password</Text>
+        <Text style={para}>Forgot your password, or never set one? We&apos;ll email you a code to choose a new password.</Text>
+        {emailInput('reset')}
+        {error ? <Text style={styles.error}>{error}</Text> : null}
+        <Button title="Email me a code" icon="arrowRight" loading={busy} disabled={!email.trim()} onPress={sendReset} style={[styles.cta, { minHeight: 54 * k }]} textSize={fs(16)} />
+        <View style={[styles.row, { justifyContent: 'center' }]}>
+          <Pressable onPress={() => go('password')} hitSlop={12} accessibilityRole="button">
+            <Text style={[styles.link, { fontSize: fs(15) }]}>Back to sign in</Text>
+          </Pressable>
+        </View>
+      </>) : step === 'reset' ? (<>
+        <Text style={h1}>Choose your password</Text>
+        <Text style={para}>Enter the 6-digit code we sent to <Text style={styles.strong}>{maskEmail(email)}</Text> and your new password.</Text>
+        <Text style={[styles.label, { fontSize: fs(13) }]}>Code from the email</Text>
+        <Input value={code} onChangeText={(t) => { setCode(t.replace(/\D/g, '').slice(0, 6)); if (error) setError(''); }} maxLength={6}
+          keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code" placeholder="6-digit code"
+          accessibilityLabel="Reset code" style={field} />
+        <Text style={[styles.label, { fontSize: fs(13), marginTop: 14 }]}>New password</Text>
+        <Input value={newPassword} onChangeText={(v) => { setNewPassword(v); if (error) setError(''); }} secureTextEntry autoCapitalize="none"
+          autoCorrect={false} autoComplete="new-password" textContentType="newPassword" returnKeyType="go" onSubmitEditing={resetPassword}
+          placeholder="8+ characters, letters and numbers" accessibilityLabel="New password" style={field} />
+        {error ? <Text style={styles.error}>{error}</Text> : null}
+        <Button title="Save password & sign in" loading={busy} disabled={code.length !== 6 || newPassword.length < 8} onPress={resetPassword} style={[styles.cta, { minHeight: 54 * k }]} textSize={fs(16)} />
+        <View style={styles.row}>
+          <Pressable onPress={() => go('password')} hitSlop={12} accessibilityRole="button">
+            <Text style={[styles.link, { fontSize: fs(15) }]}>Back to sign in</Text>
+          </Pressable>
+          <Pressable onPress={sendReset} disabled={cooldown > 0 || busy} hitSlop={12} accessibilityRole="button">
+            <Text style={[styles.link, { fontSize: fs(15) }, cooldown > 0 && { color: C.faint }]}>{cooldown > 0 ? `Resend in 0:${String(cooldown).padStart(2, '0')}` : 'Resend code'}</Text>
+          </Pressable>
+        </View>
+      </>) : step === 'email' ? (<>
+        <Text style={h1}>Sign in</Text>
+        <Text style={para}>Enter your work email and we&apos;ll send you a one-time code.{passwordOn ? '' : ' No password needed.'}</Text>
+        {methodTabs}
+        {emailInput('code')}
         {error ? <Text style={styles.error}>{error}</Text> : null}
         <Button title="Email me a sign-in code" icon="arrowRight" loading={busy} disabled={!email.trim()} onPress={sendCode} style={[styles.cta, { minHeight: 54 * k }]} textSize={fs(16)} />
       </>) : (<>
@@ -142,7 +262,9 @@ export default function LoginScreen() {
       </>)}
       <View style={styles.note}>
         <Icon name="shield" size={15} color={C.success} />
-        <Text style={[styles.noteText, { fontSize: fs(12), lineHeight: fs(17) }]}>Codes are single-use and only work on this device. We never ask for your code by phone or message.</Text>
+        <Text style={[styles.noteText, { fontSize: fs(12), lineHeight: fs(17) }]}>{step === 'password'
+          ? 'Your account locks for a while after repeated wrong passwords. We never ask for your password or code by phone or message.'
+          : 'Codes are single-use. Can\u2019t see the email? Check Spam. We never ask for your code by phone or message.'}</Text>
       </View>
     </View>
   );
@@ -174,6 +296,10 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
+  tabs: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: 14, backgroundColor: '#E8ECF4', marginBottom: 18 },
+  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 11 },
+  tabOn: { backgroundColor: '#fff', shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 4, shadowOffset: { width: 0, height: 1 }, elevation: 2 },
+  tabText: { fontWeight: '700', color: C.muted },
   root: { flex: 1, backgroundColor: C.navy },
   brand: { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, overflow: 'hidden' },
   brandWide: { flex: 1, alignItems: 'flex-start', paddingHorizontal: 64 },

@@ -53,6 +53,12 @@ def me_payload(db: Session, ctx: Ctx) -> dict:
     }
 
 
+@router.get("/config")
+def auth_config():
+    """Public: tells the login screens (web + app) which sign-in methods to offer."""
+    return {"password_login_enabled": settings.password_login_enabled, "code_login_enabled": True}
+
+
 def _find_user(db: Session, email: str):
     return db.scalar(select(M.User).where(M.User.email == email.strip().lower(), M.User.deleted_at.is_(None)))
 
@@ -115,8 +121,10 @@ sign out all other sessions, then tell your administrator.</p>""")
 
 @router.post("/login")
 def login(request: Request, response: Response, email: str = Body(..., max_length=191),
-          password: str = Body(..., max_length=256), remember: bool = Body(False), db: Session = Depends(get_db)):
+          password: str = Body(..., max_length=256), remember: bool = Body(False),
+          client: str | None = Body(None), db: Session = Depends(get_db)):
     _require_password_login()
+    mobile = client == "mobile"  # the app gets a bearer token instead of a cookie, same as code sign-in
     ip_login_limit.hit(client_ip(request), "Too many sign-in attempts from this network. Please wait 10 minutes.")
     user = _find_user(db, email)
     if not user:
@@ -139,7 +147,8 @@ def login(request: Request, response: Response, email: str = Body(..., max_lengt
     # Existing passwords that no longer meet the policy must be replaced right after sign-in.
     if password_issues(password, user.email, user.name):
         user.must_change_password = True
-    return _start_session(db, user, request, response, remember, "password")
+    return _start_session(db, user, request, response, remember, "mobile app, password" if mobile else "password",
+                          mobile=mobile)
 
 
 def _send_code(db: Session, request: Request, email: str, purpose: str, response: Response | None = None,
