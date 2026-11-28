@@ -39,6 +39,7 @@ from .leads import (
 router = APIRouter(tags=["data"])
 log = logging.getLogger("crm.imports")
 
+EXTRA = "_extra"  # any number of columns may map here; stored in leads.custom_fields under the column header
 LEAD_FIELDS = {
     "name": "Name", "mobile": "Mobile", "alt_mobile": "Alternate Mobile", "email": "Email", "city": "City",
     "state": "State", "country": "Country", "preferred_location": "Preferred Location", "property_type": "Property Type",
@@ -46,7 +47,8 @@ LEAD_FIELDS = {
     "priority": "Priority", "source": "Source (name)", "project": "Project (name)", "status": "Status (name)",
     "sub_status": "Sub-status (name)", "assigned_to": "Assigned To (email or name)", "sub_source": "Sub-source",
     "campaign": "Campaign", "ad_set": "Ad Set", "ad_name": "Ad", "notes": "Notes", "external_id": "External ID",
-    "created_at": "Lead Date",
+    "created_at": "Lead Date", "next_followup_at": "Next Follow-up Date",
+    EXTRA: "➕ Extra detail (save on lead as-is)",
 }
 PROPERTY_FIELDS = {
     "project": "Project (name)", "code": "Property ID", "unit_no": "Unit No", "property_type": "Type", "size": "Size",
@@ -72,20 +74,40 @@ def _read_table(raw: bytes, name: str) -> tuple[list[str], list[list]]:
     return headers, [[("" if c is None else c) for c in r] + [""] * (len(headers) - len(r)) for r in rows[1:]]
 
 
-def _guess(header: str, fields: dict) -> str | None:
+ALIASES = {"phone": "mobile", "phonenumber": "mobile", "mobileno": "mobile", "contact": "mobile",
+           "contactnumber": "mobile", "fullname": "name", "customername": "name", "leadname": "name",
+           "emailid": "email", "emailaddress": "email", "budget": "budget_max", "location": "preferred_location",
+           "propertylocation": "preferred_location", "leadsource": "source", "assignedto": "assigned_to",
+           "owner": "assigned_to", "agent": "assigned_to", "remarks": "notes", "remark": "notes", "comments": "notes",
+           "adset": "ad_set", "adname": "ad_name", "leadid": "external_id", "date": "created_at",
+           "createdtime": "created_at", "propertyid": "code", "unit": "unit_no", "alternatenumber": "alt_mobile",
+           "alternatemobile": "alt_mobile", "altmobile": "alt_mobile", "disposition": "status", "leadstatus": "status",
+           "subdisposition": "sub_status", "substatus": "sub_status", "category": "priority",
+           "enquirytype": "purpose", "followup": "next_followup_at", "nextfollowup": "next_followup_at",
+           "followupdate": "next_followup_at"}
+
+
+def _guess_one(header: str, fields: dict) -> tuple[str | None, int]:
     h = re.sub(r"[^a-z]", "", header.lower())
-    aliases = {"phone": "mobile", "phonenumber": "mobile", "mobileno": "mobile", "contact": "mobile",
-               "fullname": "name", "customername": "name", "leadname": "name", "emailid": "email",
-               "budget": "budget_max", "location": "preferred_location", "leadsource": "source",
-               "assignedto": "assigned_to", "owner": "assigned_to", "agent": "assigned_to", "remarks": "notes",
-               "adset": "ad_set", "adname": "ad_name", "leadid": "external_id", "date": "created_at",
-               "createdtime": "created_at", "propertyid": "code", "unit": "unit_no"}
-    if h in aliases:
-        return aliases[h]
+    if h in ALIASES and ALIASES[h] in fields:
+        return ALIASES[h], 2
     for k, label in fields.items():
-        if h in (re.sub(r"[^a-z]", "", k), re.sub(r"[^a-z]", "", label.lower())):
-            return k
-    return None
+        if k != EXTRA and h in (re.sub(r"[^a-z]", "", k), re.sub(r"[^a-z]", "", label.lower())):
+            return k, 1
+    return None, 0
+
+
+def _suggest(headers: list[str], fields: dict) -> dict:
+    """One column per CRM field (strongest match wins, e.g. "Disposition" beats a call-log "Status");
+    every other column is kept as an extra detail on the lead, so nothing in the file is lost."""
+    guesses = {h: _guess_one(h, fields) for h in headers}
+    best: dict[str, str] = {}
+    for h, (f, score) in guesses.items():
+        if f and (f not in best or score > guesses[best[f]][1]):
+            best[f] = h
+    winners = {h: f for f, h in best.items()}
+    fallback = EXTRA if EXTRA in fields else None
+    return {h: winners.get(h, fallback) for h in headers}
 
 
 @router.get("/api/imports/fields")
@@ -108,7 +130,7 @@ async def preview(file: UploadFile = File(...), module: str = "leads", ctx: Ctx 
     fields = MODULE_FIELDS.get(module, LEAD_FIELDS)
     return {"token": token, "file_name": file.filename, "headers": headers, "total_rows": len(rows),
             "sample": [[str(c) for c in r] for r in rows[:10]],
-            "suggested_mapping": {h: _guess(h, fields) for h in headers}}
+            "suggested_mapping": _suggest(headers, fields)}
 
 
 @router.post("/api/imports/templates")
@@ -136,10 +158,20 @@ def _num(v):
         return None
 
 
+def _plain(v) -> str:
+    """Readable text for values kept as extra details (Excel numbers/dates included)."""
+    if isinstance(v, datetime):
+        return v.strftime("%d-%m-%Y %H:%M") if (v.hour or v.minute) else v.strftime("%d-%m-%Y")
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return str(v).strip()[:1000]
+
+
 def _date(v):
     if isinstance(v, datetime):
         return v
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%Y %H:%M", "%m/%d/%Y"):
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%d-%m-%Y %H:%M:%S", "%d-%m-%Y %H:%M",
+                "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y", "%d-%m-%Y", "%m/%d/%Y"):
         try:
             return datetime.strptime(str(v).strip()[:19], fmt)
         except ValueError:
@@ -239,11 +271,26 @@ def _lookups(db: Session, cid: int, user_id: int) -> dict:
 
 def _import_row(db: Session, job: dict, lk: dict, headers: list, row: list, idx: int, st: dict) -> None:
     mapping, defaults, cid, uid = job["mapping"], job["defaults"], job["company_id"], job["uploaded_by"]
-    rec = {}
+    rec, extra = {}, {}
+    header_of = {f: h for h, f in mapping.items() if f and f != EXTRA}
     for h, val in zip(headers, row):
         f = mapping.get(h)
-        if f and val not in (None, ""):
+        if val in (None, "") or (isinstance(val, str) and not val.strip()):
+            continue
+        if f == EXTRA:
+            extra[h] = _plain(val)
+        elif f:
             rec[f] = val
+
+    def keep(field: str, raw) -> None:  # value that matched nothing in the CRM: keep the text, don't lose it
+        extra[header_of.get(field, field)] = _plain(raw)
+
+    def look(field: str, table: dict, key=None):
+        raw = rec.pop(field)
+        hit = table.get(key if key is not None else str(raw).strip().lower())
+        if hit is None:
+            keep(field, raw)
+        return hit
     try:
         with db.begin_nested():
             if job["module"] == "properties":
@@ -276,20 +323,42 @@ def _import_row(db: Session, job: dict, lk: dict, headers: list, row: list, idx:
             if not rec.get("name") or not rec.get("mobile"):
                 raise ValueError("Name and mobile are required")
             if "source" in rec:
-                rec["source_id"] = lk["sources"].get(str(rec.pop("source")).strip().lower())
+                rec["source_id"] = look("source", lk["sources"])
             if "project" in rec:
-                rec["project_id"] = lk["projects"].get(str(rec.pop("project")).strip().lower())
+                rec["project_id"] = look("project", lk["projects"])
             if "status" in rec:
-                rec["status_id"] = lk["statuses"].get(str(rec.pop("status")).strip().lower())
+                rec["status_id"] = look("status", lk["statuses"])
             if "sub_status" in rec:
-                rec["sub_status_id"] = lk["subs"].get((rec.get("status_id"), str(rec.pop("sub_status")).strip().lower()))
+                rec["sub_status_id"] = look("sub_status", lk["subs"],
+                                            (rec.get("status_id"), str(rec["sub_status"]).strip().lower()))
             if "assigned_to" in rec:
-                rec["assigned_to_id"] = lk["users"].get(str(rec.pop("assigned_to")).strip().lower())
+                rec["assigned_to_id"] = look("assigned_to", lk["users"])
+            if "priority" in rec:
+                p = str(rec["priority"]).strip().capitalize()
+                if p in ("Hot", "Warm", "Cold"):
+                    rec["priority"] = p
+                else:
+                    keep("priority", rec.pop("priority"))
+            if "alt_mobile" in rec:
+                rec["alt_mobile"] = re.sub(r"[^\d+]", "", str(rec["alt_mobile"]).split(".")[0])[:32] or None
             for k in ("budget_min", "budget_max"):
                 if k in rec:
-                    rec[k] = _num(rec[k])
+                    raw, rec[k] = rec[k], _num(rec[k])
+                    if rec[k] is None:
+                        keep(k, raw)
             if "created_at" in rec:
-                rec["created_at"] = _date(rec["created_at"])
+                raw, rec["created_at"] = rec["created_at"], _date(rec["created_at"])
+                if rec["created_at"] is None:
+                    keep("created_at", raw)
+            if "next_followup_at" in rec:  # only upcoming follow-ups become tasks; old dates are kept as text
+                raw = rec.pop("next_followup_at")
+                due = _date(raw)
+                if due and due > utcnow():
+                    rec["next_followup_at"] = due
+                else:
+                    keep("next_followup_at", raw)
+            if extra:
+                rec["custom_fields"] = extra
             for k, v in defaults.items():
                 if not k.startswith("_") and k != "skip_duplicates" and v not in (None, "") and not rec.get(k):
                     rec[k] = v
@@ -307,7 +376,10 @@ def _import_row(db: Session, job: dict, lk: dict, headers: list, row: list, idx:
                                                               getattr(M.Lead, job["match_key"]) == key_val))
                 if existing:
                     for k, v in rec.items():
-                        if k not in ("import_job_id", "created_at") and v not in (None, "") and hasattr(existing, k):
+                        if k == "custom_fields":
+                            existing.custom_fields = {**(existing.custom_fields or {}), **v}
+                        elif k not in ("import_job_id", "created_at", "next_followup_at") and v not in (None, "") \
+                                and hasattr(existing, k):
                             setattr(existing, k, v)
                     existing.updated_by = uid
                     db.flush()

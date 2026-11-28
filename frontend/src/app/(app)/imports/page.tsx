@@ -309,7 +309,7 @@ function ImportWizard({ onClose }: { onClose: () => void }) {
   });
 
   const mappedTargets = Object.values(mapping).filter(Boolean);
-  const dupTargets = mappedTargets.filter((t, i) => mappedTargets.indexOf(t) !== i);
+  const dupTargets = mappedTargets.filter((t, i) => t !== "_extra" && mappedTargets.indexOf(t) !== i);
   const missing = module === "leads" ? ["name", "mobile"].filter((k) => !mappedTargets.includes(k)) : [];
   const hasProject = mappedTargets.includes("project") || !!defaults.project_id;
   const optsInvalid = (opts.mode === "replace" && !opts.replace_job_id) || (module === "properties" && !hasProject);
