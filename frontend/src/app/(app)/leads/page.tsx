@@ -115,7 +115,8 @@ function LeadBoard() {
     const sticky = load<Row>(STICKY_KEY, {});
     const fromUrl: Record<string, string> = {};
     FILTER_KEYS.forEach((k) => { const v = params.get(k); if (v) fromUrl[k] = v; });
-    setFilters(Object.keys(fromUrl).length ? fromUrl : sticky.filters || {});
+    const { import_job_id: _old, ...stickyFilters } = (sticky.filters || {}) as Record<string, string>; void _old;
+    setFilters(Object.keys(fromUrl).length ? fromUrl : stickyFilters);
     setStatusTab(params.get("status_id") || (Object.keys(fromUrl).length ? "" : sticky.status || ""));
     setView(load(`${STICKY_KEY}.view`, "table"));
     setVisibleCols(load<string[] | null>(COLS_KEY, null));
@@ -128,7 +129,9 @@ function LeadBoard() {
   useEffect(() => { const t = setTimeout(() => { setDebounced(q); setPage(1); }, 300); return () => clearTimeout(t); }, [q]);
   useEffect(() => {
     if (!mounted) return;
-    try { localStorage.setItem(STICKY_KEY, JSON.stringify({ filters, status: statusTab })); localStorage.setItem(`${STICKY_KEY}.view`, JSON.stringify(view)); } catch { /* ignore */ }
+    // "leads from import #N" is a one-off drill-down: never remember it (it hid every lead once that import was deleted)
+    const { import_job_id: _drill, ...keep } = filters; void _drill;
+    try { localStorage.setItem(STICKY_KEY, JSON.stringify({ filters: keep, status: statusTab })); localStorage.setItem(`${STICKY_KEY}.view`, JSON.stringify(view)); } catch { /* ignore */ }
   }, [filters, statusTab, view, mounted]);
 
   const otherFilters = Object.fromEntries(Object.entries(filters).filter(([k]) => !["created", "created_from", "created_to"].includes(k)));
@@ -263,7 +266,8 @@ function LeadBoard() {
           <Button variant={showFilters || activeFilterCount ? "secondary" : "outline"} size="sm" icon={<Filter className="h-4 w-4" />} onClick={() => setShowFilters(!showFilters)}>
             Filters{activeFilterCount ? ` (${activeFilterCount})` : ""}
           </Button>
-          {activeFilterCount > 0 && <Button variant="ghost" size="sm" icon={<X className="h-4 w-4" />} onClick={() => { setFilters({}); setStatusTab(""); setQ(""); }}>Clear</Button>}
+          {filters.import_job_id && <Badge tone="violet">Import #{filters.import_job_id} <button type="button" className="ml-1 inline-flex" onClick={() => setF("import_job_id", "")} aria-label="Remove import filter"><X className="h-3 w-3" /></button></Badge>}
+          {(activeFilterCount > 0 || statusTab || q) && <Button variant="ghost" size="sm" icon={<X className="h-4 w-4" />} onClick={() => { setFilters({}); setStatusTab(""); setQ(""); }}>Clear</Button>}
           <div className="ml-auto flex items-center gap-1.5">
             <Menu width="w-60" trigger={(t) => <Button variant="outline" size="sm" icon={<Bookmark className="h-4 w-4" />} onClick={t}>Views</Button>}>
               {(close) => (<>
@@ -310,7 +314,6 @@ function LeadBoard() {
             <Select value={filters.team_id || ""} onChange={(e) => setF("team_id", e.target.value)} placeholder="All teams" options={opts.teams(meta)} />
             <Select value={filters.converted || ""} onChange={(e) => setF("converted", e.target.value)} placeholder="Converted & open" options={[{ value: "0", label: "Open (not converted)" }, { value: "1", label: "Converted only" }]} />
             <div className="flex items-end"><Checkbox label="Duplicates only" checked={filters.is_duplicate === "1"} onChange={(e) => setF("is_duplicate", e.target.checked ? "1" : "")} /></div>
-            {filters.import_job_id && <div className="flex items-end"><Badge tone="violet">Import #{filters.import_job_id} <button type="button" className="ml-1 inline-flex" onClick={() => setF("import_job_id", "")} aria-label="Remove filter"><X className="h-3 w-3" /></button></Badge></div>}
           </div>
         )}
 
@@ -333,7 +336,9 @@ function LeadBoard() {
             selectable={can("leads", "edit") || can("leads", "assign")} selected={selected} onSelect={setSelected}
             onRowClick={(r) => setPreview(r.id)}
             rowClass={(r) => (r.next_followup_at && new Date(r.next_followup_at) < new Date() ? "border-l-2 border-l-red-400" : "")}
-            empty={<Empty title="No leads match these filters" text="Try clearing filters or add a new lead." action={can("leads", "add") && <Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setNewOpen(true)}>Add lead</Button>} />} />
+            empty={<Empty title="No leads match these filters" text="Try clearing filters or add a new lead." action={(activeFilterCount > 0 || statusTab || q)
+              ? <Button size="sm" variant="outline" icon={<X className="h-4 w-4" />} onClick={() => { setFilters({}); setStatusTab(""); setQ(""); }}>Clear filters</Button>
+              : can("leads", "add") && <Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setNewOpen(true)}>Add lead</Button>} />} />
           {list.data && list.data.total > 0 && <Pagination page={page} pages={list.data.pages} total={list.data.total} onPage={setPage} pageSize={pageSize} onPageSize={(n) => { setPageSize(n); setPage(1); }} />}
         </>) : (
           <KanbanBoard leads={list.data?.items || []} loading={list.isFetching} onOpen={setPreview} />
