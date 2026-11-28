@@ -87,7 +87,7 @@ def cron_reminders(request: Request):
     """For Vercel Cron or any external scheduler: Authorization: Bearer <CRON_SECRET>."""
     if not settings.cron_secret or request.headers.get("authorization") != f"Bearer {settings.cron_secret}":
         return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
-    return {"ran": scheduler.run_if_due()}
+    return {"ran": scheduler.run_if_due(), "imports": data_io.process_pending()}
 
 
 app.include_router(auth.router)

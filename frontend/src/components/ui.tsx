@@ -132,7 +132,7 @@ const STATUS_TONES: Record<string, "green" | "red" | "amber" | "blue" | "slate" 
   Completed: "green", Confirmed: "blue", Scheduled: "violet", Rescheduled: "amber", Cancelled: "red", "No Show": "red",
   Available: "green", Hold: "amber", Reserved: "violet", Booked: "blue", Sold: "slate", Blocked: "red",
   Pending: "amber", Uploaded: "blue", Verified: "green", Rejected: "red", Archived: "slate",
-  pending: "amber", completed: "green", cancelled: "slate", Processing: "blue", Failed: "red", "Rolled Back": "slate",
+  pending: "amber", completed: "green", cancelled: "slate", Processing: "blue", Paused: "amber", Replaced: "slate", Failed: "red", "Rolled Back": "slate",
   "Active Client": "green", "Onboarding Pending": "amber", "Onboarding In Progress": "blue", "Documents Pending": "violet",
   "Closed / Completed": "slate", Active: "green", Submitted: "blue", Reviewed: "green", "Correction Requested": "amber",
 };

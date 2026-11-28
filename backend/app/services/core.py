@@ -2,6 +2,8 @@
 import html
 import logging
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from fastapi import Request
@@ -51,9 +53,22 @@ def activity(db: Session, ctx, *, company_id: int, type: str, title: str, lead_i
 
 
 # ── Notifications ──────────────────────────────────────────────────────────────
+_muted: ContextVar[bool] = ContextVar("notify_muted", default=False)
+
+
+@contextmanager
+def muted_notifications():
+    """Bulk jobs (imports) send one summary instead of a push/email per record."""
+    tok = _muted.set(True)
+    try:
+        yield
+    finally:
+        _muted.reset(tok)
+
+
 def notify(db: Session, user_id: int | None, title: str, body: str = "", *, type: str = "info",
            link: str | None = None, company_id: int | None = None, email: bool = False):
-    if not user_id:
+    if not user_id or _muted.get():
         return
     n = M.Notification(user_id=user_id, company_id=company_id, type=type, title=title[:255], body=body,
                        link=link)

@@ -4,7 +4,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, Download, FileSpreadsheet, FileUp, Loader2, RotateCcw, Save, Trash2, Upload, Users } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, Download, FileSpreadsheet, FileUp, Loader2, Pause, Play, RotateCcw, Save, Square, Trash2, Upload, Users } from "lucide-react";
 import { toast } from "sonner";
 import { api, type Paged, type Row } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -34,6 +34,7 @@ function ImportsPage() {
 
   return (
     <div>
+      {can("imports") && <ImportRunner />}
       <PageHeader title="Import / Export" subtitle="Bulk-load leads and properties, and export CRM data"
         actions={can("imports", "import") && (
           <Button size="sm" icon={<Upload className="h-4 w-4" />} onClick={() => setWizard(true)}>New import</Button>
@@ -47,6 +48,37 @@ function ImportsPage() {
 }
 
 // ── Import history ─────────────────────────────────────────────────────────────
+// Imports run in short server-side chunks; while this page is open it keeps calling the server so running
+// imports keep moving (the server also continues on its own right after the upload and on the cron).
+function ImportRunner() {
+  const qc = useQueryClient();
+  const running = useQuery({
+    queryKey: [IMP, "running"],
+    queryFn: () => api.get<Paged<Row>>(IMP, { status: "Processing", page_size: 50 }),
+    refetchInterval: 5000,
+  });
+  const ids = (running.data?.items || []).filter((r) => r.status === "Processing").map((r) => r.id as number);
+  const key = ids.join(",");
+  useEffect(() => {
+    if (!key) return;
+    let alive = true;
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    (async () => {
+      while (alive) {
+        try {
+          const res = await api.post<{ results: Record<string, string> }>(`${IMP}/process`, { ids: key.split(",").map(Number) });
+          qc.invalidateQueries({ queryKey: [IMP] });
+          const states = Object.values(res.results || {});
+          if (!states.length || states.every((s) => s === "done" || s === "stopped")) break;
+          if (states.every((s) => s === "busy")) await wait(3000);
+        } catch { await wait(5000); } // network hiccup – keep going
+      }
+    })();
+    return () => { alive = false; };
+  }, [key, qc]);
+  return null;
+}
+
 function ImportList({ onNew }: { onNew: () => void }) {
   const { can, me } = useAuth();
   const qc = useQueryClient();
@@ -60,6 +92,21 @@ function ImportList({ onNew }: { onNew: () => void }) {
     placeholderData: keepPreviousData,
     refetchInterval: (q) => (q.state.data?.items.some((i) => i.status === "Processing") ? 3000 : false),
   });
+
+  const control = async (r: Row, action: "pause" | "resume" | "cancel") => {
+    if (action === "cancel") {
+      const ok = await confirm({
+        title: `Stop import #${r.id}?`, confirmText: "Stop import",
+        message: <>The remaining rows of “{r.file_name}” will not be imported. Rows imported so far stay — roll back or delete the import to remove them.</>,
+      });
+      if (!ok) return;
+    }
+    try {
+      await api.post(`${IMP}/${r.id}/${action}`);
+      toast.success(action === "pause" ? "Import paused" : action === "resume" ? "Import resumed" : "Import stopped");
+      qc.invalidateQueries({ queryKey: [IMP] });
+    } catch (e) { toast.error((e as Error).message); }
+  };
 
   const rollback = async (r: Row) => {
     const ok = await confirm({
@@ -130,14 +177,35 @@ function ImportList({ onNew }: { onNew: () => void }) {
       render: (r) => r.module === "leads" ? r.live_records : <span className="text-slate-300">—</span> },
     {
       key: "status", label: "Status",
-      render: (r) => r.status === "Processing"
-        ? <span className="inline-flex items-center gap-1 text-xs text-blue-700"><Loader2 className="h-3 w-3 animate-spin" />Processing</span>
-        : <StatusPill value={r.status} />,
+      render: (r) => {
+        const done = Number(r.processed_rows) || 0, total = Number(r.total_rows) || 0;
+        const pct = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
+        if (r.status !== "Processing" && r.status !== "Paused") return <StatusPill value={r.status} />;
+        return (
+          <div className="min-w-[110px]">
+            {r.status === "Processing"
+              ? <span className="inline-flex items-center gap-1 text-xs text-blue-700"><Loader2 className="h-3 w-3 animate-spin" />Processing {pct}%</span>
+              : <span className="inline-flex items-center gap-1 text-xs text-amber-700"><Pause className="h-3 w-3" />Paused {pct}%</span>}
+            <div className="mt-1 h-1 w-full overflow-hidden rounded bg-slate-100">
+              <div className={cn("h-full", r.status === "Paused" ? "bg-amber-400" : "bg-blue-500")} style={{ width: `${pct}%` }} />
+            </div>
+          </div>
+        );
+      },
     },
     {
       key: "_a", label: "", className: "text-right",
       render: (r) => (
         <div className="flex justify-end gap-0.5">
+          {r.status === "Processing" && can("imports", "import") && (
+            <IconButton title="Pause import" tone="amber" onClick={() => control(r, "pause")}><Pause className="h-3.5 w-3.5" /></IconButton>
+          )}
+          {r.status === "Paused" && can("imports", "import") && (
+            <IconButton title="Resume import" onClick={() => control(r, "resume")}><Play className="h-3.5 w-3.5" /></IconButton>
+          )}
+          {(r.status === "Processing" || r.status === "Paused") && can("imports", "import") && (
+            <IconButton title="Stop import" tone="red" onClick={() => control(r, "cancel")}><Square className="h-3.5 w-3.5" /></IconButton>
+          )}
           {r.error_count > 0 && <IconButton title="Download error rows (CSV)" tone="amber" onClick={() => errorsCsv(r)}><Download className="h-3.5 w-3.5" /></IconButton>}
           {r.module === "leads" && r.live_records > 0 && can("leads") && (
             <Link href={`/leads?import_job_id=${r.id}`} title="View leads from this import" aria-label="View leads from this import"
@@ -146,7 +214,7 @@ function ImportList({ onNew }: { onNew: () => void }) {
           {r.module === "leads" && can("imports", "delete") && r.live_records > 0 && r.status !== "Processing" && (
             <IconButton title="Roll back import" tone="red" onClick={() => rollback(r)}><RotateCcw className="h-3.5 w-3.5" /></IconButton>
           )}
-          {canDelete && r.status !== "Processing" && (
+          {canDelete && (
             <IconButton title="Delete import" tone="red" onClick={() => removeImports([r])}><Trash2 className="h-3.5 w-3.5" /></IconButton>
           )}
         </div>
@@ -159,7 +227,7 @@ function ImportList({ onNew }: { onNew: () => void }) {
       {picked.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 border-b border-border bg-primary-soft/40 px-3 py-2 text-sm">
           <span className="font-medium">{picked.length} selected</span>
-          <Button size="sm" variant="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => removeImports(picked.filter((r) => r.status !== "Processing"))}>Delete</Button>
+          <Button size="sm" variant="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => removeImports(picked)}>Delete</Button>
           <Button size="sm" variant="ghost" onClick={() => setSelected([])}>Clear</Button>
         </div>
       )}
