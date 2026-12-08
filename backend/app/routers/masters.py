@@ -3,13 +3,21 @@ processes / projects / properties, settings, saved views and the /api/meta dropd
 import secrets
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..crud import crud_router
 from ..db import M, get_db, to_dict
 from ..security import Ctx, get_ctx, require
-from ..services.core import audit, get_setting, name_map, set_setting
+from ..services.core import (
+    OWN_STATUSES,
+    audit,
+    get_setting,
+    name_map,
+    own_status_map,
+    set_setting,
+    status_scope,
+)
 
 router = APIRouter(tags=["masters"])
 
@@ -22,37 +30,120 @@ def _company_or_global(model, ctx: Ctx, company_id: int | None = None):
 
 
 # ── Lead statuses (with nested sub-statuses) ───────────────────────────────────
+# System statuses (company_id NULL) are shared. When a company admin edits, deletes or reorders one,
+# the company first gets its own copy of the whole list (own_statuses) and its leads move to the
+# copies, so every status becomes editable for that company without touching other companies.
+def own_statuses(db: Session, cid: int) -> dict[int, int]:
+    """Give company `cid` its own copy of every system status; returns {system id: copy id}."""
+    done = own_status_map(db, cid)
+    if done is not None:
+        return done
+    smap: dict[int, int] = {}
+    submap: dict[int, int] = {}
+    system = list(db.scalars(select(M.LeadStatus).where(M.LeadStatus.company_id.is_(None))
+                             .order_by(M.LeadStatus.sort_order, M.LeadStatus.id)))
+    for s in system:
+        c = M.LeadStatus(company_id=cid, name=s.name, color=s.color, sort_order=s.sort_order, category=s.category,
+                         requires_reason=s.requires_reason, auto_followup_hours=s.auto_followup_hours,
+                         is_active=s.is_active)
+        db.add(c)
+        db.flush()
+        smap[s.id] = c.id
+        for sub in db.scalars(select(M.LeadSubStatus).where(M.LeadSubStatus.status_id == s.id)):
+            n = M.LeadSubStatus(status_id=c.id, name=sub.name, sort_order=sub.sort_order, is_active=sub.is_active)
+            db.add(n)
+            db.flush()
+            submap[sub.id] = n.id
+
+    def remap(ids):
+        return [smap.get(int(x), int(x)) for x in ids] if ids else ids
+
+    for s in system:
+        db.get(M.LeadStatus, smap[s.id]).allowed_next_ids = remap(s.allowed_next_ids)
+    for s in db.scalars(select(M.LeadStatus).where(M.LeadStatus.company_id == cid,
+                                                  M.LeadStatus.id.not_in(list(smap.values()) or [0]))):
+        if s.allowed_next_ids:
+            s.allowed_next_ids = remap(s.allowed_next_ids)
+    for old, new in smap.items():
+        db.execute(update(M.Lead).where(M.Lead.company_id == cid, M.Lead.status_id == old)
+                   .values(status_id=new).execution_options(synchronize_session=False))
+    for old, new in submap.items():
+        db.execute(update(M.Lead).where(M.Lead.company_id == cid, M.Lead.sub_status_id == old)
+                   .values(sub_status_id=new).execution_options(synchronize_session=False))
+    set_setting(db, cid, OWN_STATUSES, {"map": {str(k): v for k, v in smap.items()}})
+    db.flush()
+    return smap
+
+
+def _writable_status(db: Session, ctx: Ctx, sid: int) -> int:
+    """Status id a write should go to: a company admin touching a system status gets its own copy."""
+    if ctx.is_global or ctx.company_id is None:
+        return sid
+    st = db.get(M.LeadStatus, sid)
+    if st is not None and st.company_id is not None:
+        return sid
+    return own_statuses(db, ctx.company_id).get(sid, sid)
+
+
+def _status_list_scope(db, ctx: Ctx, params: dict):
+    cid = ctx.company_id if not ctx.is_global else (int(params["for_company"]) if params.get("for_company") else None)
+    if cid is not None and own_status_map(db, cid) is not None:
+        return M.LeadStatus.company_id == cid
+    return None
+
+
 def _status_enrich(db, items, ctx):
     ids = [i["id"] for i in items]
     subs: dict[int, list] = {}
     for s in db.scalars(select(M.LeadSubStatus).where(M.LeadSubStatus.status_id.in_(ids or [0]))
                         .order_by(M.LeadSubStatus.sort_order, M.LeadSubStatus.id)):
         subs.setdefault(s.status_id, []).append(to_dict(s))
-    counts = dict(db.execute(select(M.Lead.status_id, func.count()).where(
-        M.Lead.status_id.in_(ids or [0]), M.Lead.deleted_at.is_(None)).group_by(M.Lead.status_id)).all())
+    q = select(M.Lead.status_id, func.count()).where(M.Lead.status_id.in_(ids or [0]), M.Lead.deleted_at.is_(None))
+    if not ctx.is_global and ctx.company_id is not None:
+        q = q.where(M.Lead.company_id == ctx.company_id)
+    counts = dict(db.execute(q.group_by(M.Lead.status_id)).all())
     for i in items:
         i["sub_statuses"] = subs.get(i["id"], [])
         i["lead_count"] = counts.get(i["id"], 0)
 
 
+def _status_before(db, ctx: Ctx, obj, payload: dict):
+    """The page may still hold system status ids in allowed_next_ids: point them at the company's copies."""
+    m = None if ctx.is_global else own_status_map(db, ctx.company_id)
+    if m and payload.get("allowed_next_ids"):
+        payload["allowed_next_ids"] = [m.get(int(x), int(x)) for x in payload["allowed_next_ids"]]
+
+
 statuses = crud_router(model="LeadStatus", module="settings", prefix="/api/lead-statuses", global_rows=True,
                        write_action="configure", enrich=_status_enrich, default_sort="sort_order",
-                       hard_delete=True, required=("name",))
+                       hard_delete=True, required=("name",), list_scope=_status_list_scope,
+                       resolve_id=_writable_status, before_save=_status_before)
+
+
+def _own_status(db: Session, ctx: Ctx, sid: int):
+    st = db.get(M.LeadStatus, sid)
+    if st is None or (not ctx.is_global and st.company_id != ctx.company_id):
+        raise HTTPException(404 if st is None else 403, "Status not found" if st is None else "Not allowed")
+    return st
 
 
 @statuses.put("/{sid}/sub-statuses")
 def save_sub_statuses(sid: int, request: Request, items: list[dict] = Body(..., embed=True),
                       db: Session = Depends(get_db), ctx: Ctx = Depends(require("settings", "configure"))):
-    st = db.get(M.LeadStatus, sid)
-    if not st or (st.company_id is None and not ctx.is_global):
-        raise HTTPException(403, "Not allowed")
+    copied = _writable_status(db, ctx, sid) != sid
+    sid = _writable_status(db, ctx, sid)
+    st = _own_status(db, ctx, sid)
+    if copied:  # sub-status ids from the page point at the system rows: match the copies by name
+        by_name = {s.name.strip().lower(): s.id for s in db.scalars(
+            select(M.LeadSubStatus).where(M.LeadSubStatus.status_id == sid))}
+        items = [{**it, "id": by_name.get((it.get("name") or "").strip().lower())} for it in items]
     keep = []
     for idx, it in enumerate(items):
         if not (it.get("name") or "").strip():
             continue
         if it.get("id"):
             s = db.get(M.LeadSubStatus, int(it["id"]))
-            if s and s.status_id == sid:
+            if s and s.status_id == sid and s.id not in keep:
                 s.name, s.sort_order, s.is_active = it["name"].strip(), idx, bool(it.get("is_active", True))
                 keep.append(s.id)
                 continue
@@ -61,21 +152,57 @@ def save_sub_statuses(sid: int, request: Request, items: list[dict] = Body(..., 
         db.add(s)
         db.flush()
         keep.append(s.id)
-    db.execute(delete(M.LeadSubStatus).where(M.LeadSubStatus.status_id == sid, M.LeadSubStatus.id.not_in(keep or [0])))
+    gone = list(db.scalars(select(M.LeadSubStatus.id).where(M.LeadSubStatus.status_id == sid,
+                                                           M.LeadSubStatus.id.not_in(keep or [0]))))
+    if gone:
+        db.execute(update(M.Lead).where(M.Lead.sub_status_id.in_(gone)).values(sub_status_id=None)
+                   .execution_options(synchronize_session=False))
+        db.execute(delete(M.LeadSubStatus).where(M.LeadSubStatus.id.in_(gone)))
     audit(db, ctx, "configure", "lead_statuses", sid, f"Updated sub-statuses of {st.name}", request=request)
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "id": sid}
 
 
 @statuses.post("/reorder")
 def reorder_statuses(ids: list[int] = Body(..., embed=True), db: Session = Depends(get_db),
                      ctx: Ctx = Depends(require("settings", "configure"))):
     for idx, i in enumerate(ids):
-        st = db.get(M.LeadStatus, i)
-        if st and (st.company_id is not None or ctx.is_global):
+        st = db.get(M.LeadStatus, _writable_status(db, ctx, i))
+        if st and (st.company_id is not None or ctx.is_global) and (ctx.is_global or st.company_id == ctx.company_id):
             st.sort_order = idx + 1
     db.commit()
     return {"ok": True}
+
+
+@statuses.post("/{sid}/remove")
+def remove_status(sid: int, request: Request, move_to: int | None = Body(None, embed=True),
+                  db: Session = Depends(get_db), ctx: Ctx = Depends(require("settings", "configure"))):
+    """Delete a status (system or company). Leads still in it move to `move_to` first."""
+    sid = _writable_status(db, ctx, sid)
+    st = _own_status(db, ctx, sid)
+    leads_q = select(func.count()).select_from(M.Lead).where(M.Lead.status_id == sid)
+    n = db.scalar(leads_q)
+    target = None
+    if n:
+        if not move_to:
+            raise HTTPException(409, f"{n} lead(s) are in “{st.name}”. Choose a status to move them to.")
+        target = db.get(M.LeadStatus, _writable_status(db, ctx, int(move_to)))
+        if target is None or target.id == sid or target.company_id not in (None, st.company_id) \
+                or (st.company_id is None and target.company_id is not None):
+            raise HTTPException(422, "Choose a valid status to move the leads to")
+        db.execute(update(M.Lead).where(M.Lead.status_id == sid).values(status_id=target.id, sub_status_id=None)
+                   .execution_options(synchronize_session=False))
+    for other in db.scalars(select(M.LeadStatus).where(M.LeadStatus.id != sid)):
+        if other.allowed_next_ids and sid in [int(x) for x in other.allowed_next_ids]:
+            other.allowed_next_ids = [int(x) for x in other.allowed_next_ids if int(x) != sid] or None
+    db.execute(delete(M.LeadSubStatus).where(M.LeadSubStatus.status_id == sid))
+    name = st.name
+    db.delete(st)
+    audit(db, ctx, "delete", "lead_statuses", sid,
+          f"Deleted status {name}" + (f", moved {n} lead(s) to {target.name}" if target else ""),
+          company_id=st.company_id, request=request)
+    db.commit()
+    return {"ok": True, "moved": n or 0}
 
 
 sources = crud_router(model="LeadSource", module="settings", prefix="/api/lead-sources", global_rows=True,
@@ -301,7 +428,8 @@ def get_meta(company_id: int | None = None, db: Session = Depends(get_db), ctx: 
             q = q.where(or_(model.company_id.is_(None), model.company_id == cid))
         return q
 
-    statuses_rows = list(db.scalars(scoped(M.LeadStatus).order_by(M.LeadStatus.sort_order, M.LeadStatus.id)))
+    statuses_rows = list(db.scalars(scoped(M.LeadStatus).where(status_scope(db, cid))
+                                    .order_by(M.LeadStatus.sort_order, M.LeadStatus.id)))
     subs: dict[int, list] = {}
     for s in db.scalars(select(M.LeadSubStatus).where(M.LeadSubStatus.is_active.is_(True))
                         .order_by(M.LeadSubStatus.sort_order)):

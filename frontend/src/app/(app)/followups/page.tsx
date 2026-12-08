@@ -12,7 +12,7 @@ function FollowUps() {
     <div>
       <PageHeader title="Follow-Up Command Center" subtitle="Overdue items stay here until they are completed or rescheduled." />
       <div className="card">
-        <FollowUpCenter defaultBucket={params.get("bucket") || "overdue"} extraParams={extra} />
+        <FollowUpCenter extraParams={extra} />
       </div>
     </div>
   );

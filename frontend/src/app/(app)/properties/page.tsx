@@ -1,11 +1,12 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Download, Home, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, type Row } from "@/lib/api";
+import { useUrlNumber, useUrlParam, useUrlSearch } from "@/lib/url-state";
 import { useAuth } from "@/lib/auth";
 import { money } from "@/lib/utils";
 import { DataTable, RowLink, opts, useList, type Column } from "@/components/data";
@@ -19,20 +20,18 @@ function PropertiesInner() {
   const pathname = usePathname();
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const [q, setQ] = useState("");
-  const [debounced, setDebounced] = useState("");
-  const [projectId, setProjectId] = useState(sp.get("project_id") || "");
-  const [availability, setAvailability] = useState("");
-  const [type, setType] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
-  const [sort, setSort] = useState("code");
+  const [q, setQ, debounced] = useUrlSearch("q");
+  const [projectId, setProjectId] = useUrlParam("project_id");
+  const [availability, setAvailability] = useUrlParam("availability");
+  const [type, setType] = useUrlParam("type");
+  const [page, setPage] = useUrlNumber("page", 1);
+  const [pageSize, setPageSize] = useUrlNumber("size", 50);
+  const [sort, setSort] = useUrlParam("sort", "code");
   const [selected, setSelected] = useState<number[]>([]);
   const [bulkAvail, setBulkAvail] = useState("");
   const [bulkPrice, setBulkPrice] = useState("");
   const [editing, setEditing] = useState<Row | null>(
     sp.get("new") === "1" && can("properties", "add") ? { project_id: sp.get("project_id") ? Number(sp.get("project_id")) : undefined } : null);
-  useEffect(() => { const t = setTimeout(() => { setDebounced(q); setPage(1); }, 300); return () => clearTimeout(t); }, [q]);
 
   const filters = { q: debounced, project_id: projectId, availability, property_type: type };
   const list = useList("/api/properties", { ...filters, page, page_size: pageSize, sort });

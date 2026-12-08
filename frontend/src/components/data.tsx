@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Download, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { useUrlSearch, useUrlState } from "@/lib/url-state";
 import { api, type Paged, type Row } from "@/lib/api";
 import { useAuth, type Meta } from "@/lib/auth";
 import { cn, fromLocalInput, toLocalInput } from "@/lib/utils";
@@ -244,15 +245,17 @@ export function ResourcePage({ cfg }: { cfg: ResourceConfig }) {
   const { can, me, meta } = useAuth();
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const [q, setQ] = useState("");
-  const [debounced, setDebounced] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
-  const [sort, setSort] = useState(cfg.defaultSort || "");
-  const [filters, setFilters] = useState<Record<string, string>>({});
+  // Search, filters, page and sort are kept in the URL so they survive back / forward.
+  const url = useUrlState();
+  const [q, setQ, debounced] = useUrlSearch("q");
+  const page = Number(url.get("page")) || 1;
+  const pageSize = Number(url.get("size")) || 25;
+  const sort = url.get("sort", cfg.defaultSort || "");
+  const filterKeys = [...(cfg.showCompanyFilter ? ["company_id"] : []), ...(cfg.filters || []).map((f) => f.key)];
+  const filters = url.pick(filterKeys);
+  const setPage = (p: number) => url.set({ page: p > 1 ? p : null });
   const [editing, setEditing] = useState<Row | null>(null);
   const [selected, setSelected] = useState<number[]>([]);
-  useEffect(() => { const t = setTimeout(() => { setDebounced(q); setPage(1); }, 300); return () => clearTimeout(t); }, [q]);
 
   const params = { ...cfg.baseParams, q: debounced, page, page_size: pageSize, sort, ...filters };
   const list = useList(cfg.endpoint, params);
@@ -323,7 +326,7 @@ export function ResourcePage({ cfg }: { cfg: ResourceConfig }) {
             const opts = typeof f.options === "function" ? f.options(meta) : f.options;
             return (
               <Select key={f.key} className="w-auto min-w-[140px]" value={filters[f.key] || ""} placeholder={f.label} options={opts}
-                onChange={(e) => { setFilters({ ...filters, [f.key]: e.target.value }); setPage(1); }} />
+                onChange={(e) => url.set({ [f.key]: e.target.value })} />
             );
           })}
           {selected.length > 0 && canDelete && (
@@ -331,11 +334,11 @@ export function ResourcePage({ cfg }: { cfg: ResourceConfig }) {
           )}
         </div>
         <DataTable columns={cols} rows={list.data?.items || []} loading={list.isFetching} sort={sort}
-          onSort={(s) => setSort(s)} selectable={canDelete} selected={selected} onSelect={setSelected}
+          onSort={(s) => url.set({ sort: s === (cfg.defaultSort || "") ? null : s })} selectable={canDelete} selected={selected} onSelect={setSelected}
           onRowClick={cfg.rowLink ? undefined : canEdit ? (r) => (cfg.editable?.(r) ?? true) && setEditing(r) : undefined}
           empty={<Empty title={`No ${cfg.title.toLowerCase()} found`} text={canAdd ? `Click “Add ${noun}” to create one.` : undefined} />} />
         {list.data && list.data.total > 0 && (
-          <Pagination page={page} pages={list.data.pages} total={list.data.total} onPage={setPage} pageSize={pageSize} onPageSize={(n) => { setPageSize(n); setPage(1); }} />
+          <Pagination page={page} pages={list.data.pages} total={list.data.total} onPage={setPage} pageSize={pageSize} onPageSize={(n) => url.set({ size: n === 25 ? null : n })} />
         )}
       </div>
       <ResourceForm cfg={cfg} value={editing} onClose={() => setEditing(null)} onSave={(v) => save.mutate(v)} saving={save.isPending} />

@@ -7,7 +7,7 @@ from contextvars import ContextVar
 from typing import Any
 
 from fastapi import Request
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, true
 from sqlalchemy.orm import Session
 
 from ..db import M, utcnow
@@ -189,10 +189,33 @@ def auto_assign(db: Session, company_id: int, lead=None) -> int | None:
     return nxt
 
 
+# A company that edits or deletes a system lead status gets its own copy of the whole status list
+# (see masters.own_statuses). The setting maps system status id -> the company's copy.
+OWN_STATUSES = "own_lead_statuses"
+
+
+def own_status_map(db: Session, company_id: int | None) -> dict[int, int] | None:
+    if company_id is None:
+        return None
+    row = db.scalar(select(M.Setting).where(M.Setting.company_id == company_id, M.Setting.key == OWN_STATUSES))
+    if row is None or not isinstance(row.value, dict):
+        return None
+    return {int(k): int(v) for k, v in (row.value.get("map") or {}).items()}
+
+
+def status_scope(db: Session, company_id: int | None):
+    """WHERE clause for the lead statuses a company uses."""
+    if company_id is None:
+        return true()
+    if own_status_map(db, company_id) is not None:
+        return M.LeadStatus.company_id == company_id
+    return or_(M.LeadStatus.company_id.is_(None), M.LeadStatus.company_id == company_id)
+
+
 def default_status(db: Session, company_id: int):
     """First active open status (e.g. 'Fresh Lead')."""
     return db.scalar(select(M.LeadStatus).where(
-        M.LeadStatus.is_active.is_(True), or_(M.LeadStatus.company_id.is_(None), M.LeadStatus.company_id == company_id)
+        M.LeadStatus.is_active.is_(True), status_scope(db, company_id)
     ).order_by(M.LeadStatus.sort_order, M.LeadStatus.id))
 
 

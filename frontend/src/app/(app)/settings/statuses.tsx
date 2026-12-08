@@ -2,12 +2,12 @@
 
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Lock, Pencil, Plus, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Info, Pencil, Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, type Row } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn, humanize } from "@/lib/utils";
-import { Badge, Button, Checkbox, Empty, Field, IconButton, Input, Loading, Modal, PageHeader, Select, Toggle, useConfirm } from "@/components/ui";
+import { Badge, Button, Checkbox, Empty, Field, IconButton, Input, Loading, Modal, PageHeader, Select, Toggle } from "@/components/ui";
 import { opts, useList } from "@/components/data";
 import type { SectionProps } from "./shared";
 
@@ -17,14 +17,13 @@ const CATEGORY_TONE: Record<string, "blue" | "green" | "red" | "slate"> = { open
 export function StatusesSection({ companyId, canConfigure }: SectionProps) {
   const { me, meta } = useAuth();
   const qc = useQueryClient();
-  const confirm = useConfirm();
   const isGlobal = !!me?.is_global;
   const list = useList(EP, { page_size: 0, sort: "sort_order" });
   const [open, setOpen] = useState<number | null>(null);
   const [editing, setEditing] = useState<Row | null>(null);
   const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState<Row | null>(null);
   const rows = list.data?.items || [];
-  const editable = (r: Row) => canConfigure && (isGlobal || r.company_id != null);
   const refresh = () => { qc.invalidateQueries({ queryKey: [EP] }); qc.invalidateQueries({ queryKey: ["meta"] }); };
   const nameOf = (id: number) => rows.find((r) => r.id === id)?.name;
 
@@ -35,11 +34,6 @@ export function StatusesSection({ companyId, canConfigure }: SectionProps) {
     [ids[idx], ids[j]] = [ids[j], ids[idx]];
     setBusy(true);
     try { await api.post(`${EP}/reorder`, { ids }); refresh(); } finally { setBusy(false); }
-  };
-  const remove = async (r: Row) => {
-    if (!(await confirm({ title: "Delete status?", message: <>“{r.name}” and its sub-statuses will be permanently deleted.</>, confirmText: "Delete" }))) return;
-    await api.del(`${EP}/${r.id}`);
-    toast.success("Status deleted"); refresh();
   };
 
   return (
@@ -66,7 +60,7 @@ export function StatusesSection({ companyId, canConfigure }: SectionProps) {
               </thead>
               <tbody>
                 {rows.map((r, i) => {
-                  const canEdit = editable(r);
+                  const canEdit = !!canConfigure;  // default statuses too: the backend gives the company its own copy
                   const expanded = open === r.id;
                   const next: number[] = r.allowed_next_ids || [];
                   return [
@@ -83,7 +77,7 @@ export function StatusesSection({ companyId, canConfigure }: SectionProps) {
                           <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/10" style={{ background: r.color }} />
                           <span className="font-medium text-slate-800">{r.name}</span>
                           <span className="text-xs text-muted">{r.sub_statuses?.length || 0} sub</span>
-                          {r.company_id == null && !isGlobal && <Lock className="h-3 w-3 text-slate-400" aria-label="System status" />}
+                          {r.company_id == null && <Badge tone="slate">Default</Badge>}
                         </button>
                       </td>
                       <td className="px-3 py-2"><Badge tone={CATEGORY_TONE[r.category] || "slate"}>{humanize(r.category)}</Badge></td>
@@ -104,7 +98,7 @@ export function StatusesSection({ companyId, canConfigure }: SectionProps) {
                         {canEdit && (
                           <div className="flex justify-end gap-0.5">
                             <IconButton title="Edit" onClick={() => setEditing(r)}><Pencil className="h-3.5 w-3.5" /></IconButton>
-                            <IconButton title={r.lead_count ? "Move leads out of this status before deleting" : "Delete"} tone="red" disabled={!!r.lead_count} onClick={() => remove(r)}>
+                            <IconButton title="Delete" tone="red" onClick={() => setRemoving(r)}>
                               <Trash2 className="h-3.5 w-3.5" />
                             </IconButton>
                           </div>
@@ -126,9 +120,35 @@ export function StatusesSection({ companyId, canConfigure }: SectionProps) {
           </div>
         )}
       </div>
-      {!isGlobal && <p className="mt-2 text-xs text-muted"><Lock className="mr-1 inline h-3 w-3" />System statuses are shared by all companies and can only be changed by CRM admins.</p>}
+      {!isGlobal && rows.some((r) => r.company_id == null) && (
+        <p className="mt-2 text-xs text-muted"><Info className="mr-1 inline h-3 w-3" />Default statuses can be edited, reordered or deleted. Your first change saves a copy of the list for your company only, and your leads keep their status.</p>
+      )}
+      {removing && <RemoveStatus status={removing} all={rows} onClose={() => setRemoving(null)} onDone={refresh} />}
       {editing && <StatusForm key={editing.id ?? "new"} initial={editing} all={rows} onClose={() => setEditing(null)} onSaved={refresh} isGlobal={isGlobal} companies={opts.companies(meta)} />}
     </div>
+  );
+}
+
+function RemoveStatus({ status, all, onClose, onDone }: { status: Row; all: Row[]; onClose: () => void; onDone: () => void }) {
+  const count = Number(status.lead_count || 0);
+  const others = all.filter((s) => s.id !== status.id);
+  const [target, setTarget] = useState<string>("");
+  const go = useMutation({
+    mutationFn: () => api.post(`${EP}/${status.id}/remove`, { move_to: target ? Number(target) : null }),
+    onSuccess: (r: Row) => { toast.success(r.moved ? `Status deleted, ${r.moved} lead(s) moved` : "Status deleted"); onDone(); onClose(); },
+  });
+  return (
+    <Modal open onClose={onClose} size="sm" title={`Delete “${status.name}”?`}
+      footer={<><Button variant="outline" onClick={onClose}>Cancel</Button>
+        <Button variant="danger" loading={go.isPending} disabled={count > 0 && !target} onClick={() => go.mutate()}>Delete</Button></>}>
+      <p className="text-sm text-slate-600">The status and its sub-statuses will be permanently deleted.</p>
+      {count > 0 && (
+        <Field label={`Move its ${count} lead${count === 1 ? "" : "s"} to`} className="mt-4" required>
+          <Select placeholder="Choose a status" value={target} onChange={(e) => setTarget(e.target.value)}
+            options={others.map((s) => ({ value: s.id, label: s.name }))} />
+        </Field>
+      )}
+    </Modal>
   );
 }
 

@@ -7,9 +7,28 @@ from sqlalchemy.orm import Session
 
 from ..crud import paginate
 from ..db import M, clean_payload, get_db, local_time, parse_dt, to_dict, utcnow
-from ..security import Ctx, can_access_row, ensure_access, get_ctx, require, resolve_company_id, scope_filter
-from ..services.core import (activity, assign_code, audit, auto_assign, default_status, diff, find_duplicates,
-                             get_setting, name_map, notify)
+from ..security import (
+    Ctx,
+    can_access_row,
+    ensure_access,
+    get_ctx,
+    require,
+    resolve_company_id,
+    scope_filter,
+)
+from ..services.core import (
+    activity,
+    assign_code,
+    audit,
+    auto_assign,
+    default_status,
+    diff,
+    find_duplicates,
+    get_setting,
+    name_map,
+    notify,
+    status_scope,
+)
 from ..services.email import send_email_async
 
 router = APIRouter(prefix="/api/leads", tags=["leads"])
@@ -438,8 +457,7 @@ def convert_lead(lead_id: int, request: Request, data: dict = Body(default={}), 
     assign_code(client, "CL")
     lead.client_id, lead.converted_at = client.id, utcnow()
     won = db.scalar(select(M.LeadStatus).where(M.LeadStatus.category == "won", M.LeadStatus.is_active.is_(True),
-                                               or_(M.LeadStatus.company_id.is_(None),
-                                                   M.LeadStatus.company_id == lead.company_id))
+                                               status_scope(db, lead.company_id))
                     .order_by(M.LeadStatus.sort_order))
     if won and lead.status_id != won.id:
         sub = db.scalar(select(M.LeadSubStatus).where(M.LeadSubStatus.status_id == won.id)

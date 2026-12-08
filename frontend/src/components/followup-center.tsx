@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { AlarmClock, ArrowRight, ArrowRightLeft, CalendarClock, CheckCircle2, Clock, Mail, MessageCircle, MessageSquare, Phone, StickyNote, Sun } from "lucide-react";
 import { toast } from "sonner";
 import { api, type Paged, type Row } from "@/lib/api";
+import { useUrlNumber, useUrlParam } from "@/lib/url-state";
 import { useAuth } from "@/lib/auth";
 import { cn, fmtDateTime, fromNow, waLink, openUrl } from "@/lib/utils";
 import { opts } from "./data";
@@ -28,9 +29,9 @@ const GROUPS = [
 export function FollowUpCenter({ compact, defaultBucket = "overdue", extraParams = {} }: { compact?: boolean; defaultBucket?: string; extraParams?: Row }) {
   const { can, meta } = useAuth();
   const invalidate = useFollowupInvalidate();
-  const [bucket, setBucket] = useState(defaultBucket);
-  const [group, setGroup] = useState("");
-  const [page, setPage] = useState(1);
+  const [bucket, setBucket] = useUrlParam("bucket", defaultBucket);
+  const [group, setGroup] = useUrlParam("group");
+  const [page, setPage] = useUrlNumber("page", 1);
   const [selected, setSelected] = useState<number[]>([]);
   const [action, setAction] = useState<{ kind: "complete" | "reschedule" | "note" | "bulk-reschedule" | "bulk-assign"; fu?: Row } | null>(null);
   const [lead, setLead] = useState<number | null>(null);

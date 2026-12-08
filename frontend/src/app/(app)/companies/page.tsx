@@ -1,11 +1,12 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Building2, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, type Row } from "@/lib/api";
+import { useUrlNumber, useUrlParam, useUrlSearch } from "@/lib/url-state";
 import { useAuth } from "@/lib/auth";
 import { fmtDate } from "@/lib/utils";
 import { Badge, Button, Empty, IconButton, Input, Loading, PageHeader, Pagination, Select, useConfirm } from "@/components/ui";
@@ -34,15 +35,13 @@ function Companies() {
   const sp = useSearchParams();
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const [q, setQ] = useState("");
-  const [debounced, setDebounced] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
-  const [sort, setSort] = useState("name");
-  const [active, setActive] = useState("");
+  const [q, setQ, debounced] = useUrlSearch("q");
+  const [page, setPage] = useUrlNumber("page", 1);
+  const [pageSize, setPageSize] = useUrlNumber("size", 25);
+  const [sort, setSort] = useUrlParam("sort", "name");
+  const [active, setActive] = useUrlParam("active");
   const defaults = Object.fromEntries(fields.filter((f) => f.default !== undefined).map((f) => [f.key, f.default]));
   const [editing, setEditing] = useState<Row | null>(() => (sp.get("new") === "1" ? defaults : null));
-  useEffect(() => { const t = setTimeout(() => { setDebounced(q); setPage(1); }, 300); return () => clearTimeout(t); }, [q]);
 
   const list = useList("/api/companies", { q: debounced, page, page_size: pageSize, sort, is_active: active });
   const refresh = () => { qc.invalidateQueries({ queryKey: ["/api/companies"] }); qc.invalidateQueries({ queryKey: ["meta"] }); qc.invalidateQueries({ queryKey: ["me"] }); };

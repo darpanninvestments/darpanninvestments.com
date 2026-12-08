@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import { useUrlState } from "@/lib/url-state";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Paged, type Row } from "@/lib/api";
 import { ResourcePage, type ResourceConfig } from "@/components/data";
@@ -16,7 +17,9 @@ const activeCol = { key: "is_active", label: "Status", render: (r: Row) => <Badg
 const muted = <span className="text-slate-300">—</span>;
 
 export default function LocationsPage() {
-  const [tab, setTab] = useState("countries");
+  const url = useUrlState();
+  const tab = url.get("tab", "countries");
+  const setTab = (t: string) => url.reset({ tab: t === "countries" ? null : t });
   const countries = useQuery(all("countries"));
   const states = useQuery(all("states"));
   const cities = useQuery(all("cities"));

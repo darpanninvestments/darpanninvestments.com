@@ -1,12 +1,12 @@
 "use client";
 
-import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle, Bell, CalendarClock, CheckCheck, FileText, FormInput, Info, MapPin, PartyPopper, Upload, UserPlus, Users, type LucideIcon,
 } from "lucide-react";
 import { api, type Paged, type Row } from "@/lib/api";
+import { useUrlNumber, useUrlParam } from "@/lib/url-state";
 import { cn, fmtDateTime, fromNow, humanize } from "@/lib/utils";
 import { Button, Empty, IconButton, Loading, PageHeader, Pagination, Select, Tabs } from "@/components/ui";
 
@@ -29,9 +29,9 @@ const TYPES: Record<string, { icon: LucideIcon; cls: string }> = {
 export default function NotificationsPage() {
   const router = useRouter();
   const qc = useQueryClient();
-  const [tab, setTab] = useState("all");
-  const [type, setType] = useState("");
-  const [page, setPage] = useState(1);
+  const [tab, setTab] = useUrlParam("tab", "all");
+  const [type, setType] = useUrlParam("type");
+  const [page, setPage] = useUrlNumber("page", 1);
   const params = { unread: tab === "unread" ? 1 : undefined, type, page, page_size: 30 };
   const list = useQuery({
     queryKey: ["notifications", "page", params], placeholderData: keepPreviousData,

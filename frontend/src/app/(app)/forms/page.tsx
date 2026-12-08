@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { api, type Row } from "@/lib/api";
+import { useUrlNumber, useUrlRecord, useUrlSearch } from "@/lib/url-state";
 import { useAuth } from "@/lib/auth";
 import { humanize, waLink } from "@/lib/utils";
 import { DataTable, RowLink, useList, type Column } from "@/components/data";
@@ -38,13 +39,11 @@ function FormsPage() {
   const sp = useSearchParams();
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const [q, setQ] = useState("");
-  const [debounced, setDebounced] = useState("");
-  const [filters, setFilters] = useState<Record<string, string>>({});
-  const [page, setPage] = useState(1);
+  const [q, setQ, debounced] = useUrlSearch("q");
+  const [filters, setFilters] = useUrlRecord(["form_type", "destination", "company_id"]);
+  const [page, setPage] = useUrlNumber("page", 1);
   const [creating, setCreating] = useState<Row | null>(null);
   const [qr, setQr] = useState<Row | null>(null);
-  useEffect(() => { const t = setTimeout(() => { setDebounced(q); setPage(1); }, 300); return () => clearTimeout(t); }, [q]);
   const wantNew = sp.get("new") === "1";
   const [handledNew, setHandledNew] = useState(false);
   if (wantNew && !handledNew && can("forms", "add")) {

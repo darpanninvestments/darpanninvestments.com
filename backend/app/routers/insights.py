@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..db import M, get_db, parse_dt, to_dict, utcnow
 from ..security import Ctx, get_ctx, require, scope_filter
-from ..services.core import name_map
+from ..services.core import name_map, status_scope
 
 router = APIRouter(tags=["insights"])
 
@@ -95,23 +95,44 @@ def summary(request: Request, db: Session = Depends(get_db), ctx: Ctx = Depends(
         "conversions": _count(db, L, L.c.converted_at >= start, L.c.converted_at <= end),
         "total_leads": _count(db, L, L.c.created_at >= start, L.c.created_at <= end),
     }
+    # previous window of the same length, for trend arrows on the dashboard
+    span = end - start
+    pstart = start - span
+    closed_ids = [s.id for s in sts.values() if s.category in ("lost", "invalid", "won")] or [0]
+    cards["open_leads"] = _count(db, L, L.c.converted_at.is_(None), L.c.status_id.not_in(closed_ids))
+    cards["previous"] = {
+        "total_leads": _count(db, L, L.c.created_at >= pstart, L.c.created_at < start),
+        "conversions": _count(db, L, L.c.converted_at >= pstart, L.c.converted_at < start),
+        "new_leads_today": _count(db, L, L.c.created_at >= ds - timedelta(days=1), L.c.created_at < ds),
+    }
+    acts = select(M.Activity.type, func.count()).where(M.Activity.lead_id.in_(select(L.c.id)))
+    cards["activities"] = {
+        "current": dict(db.execute(acts.where(M.Activity.created_at >= start, M.Activity.created_at <= end)
+                                   .group_by(M.Activity.type)).all()),
+        "previous": dict(db.execute(acts.where(M.Activity.created_at >= pstart, M.Activity.created_at < start)
+                                    .group_by(M.Activity.type)).all()),
+    }
     D = _scoped(db, ctx, M.Document, "documents", p, ("uploaded_by",))
     cards["pending_documents"] = _count(db, D, D.c.status == "Pending", D.c.deleted_at.is_(None))
 
     in_range = (L.c.created_at >= start, L.c.created_at <= end)
     srcs = name_map(db, M.LeadSource, [r for r, in db.execute(select(L.c.source_id).distinct())])
     cards["source_performance"] = [
-        {"name": srcs.get(sid, "Unknown"), "leads": n, "converted": int(c or 0)}
+        {"id": sid, "name": srcs.get(sid, "Unknown"), "leads": n, "converted": int(c or 0)}
         for sid, n, c in db.execute(select(L.c.source_id, func.count(), func.sum(case((L.c.converted_at.is_not(None), 1), else_=0)))
                                     .where(*in_range).group_by(L.c.source_id).order_by(func.count().desc()).limit(10))]
     projs = name_map(db, M.Project, [r for r, in db.execute(select(L.c.project_id).distinct())])
     cards["project_demand"] = [
-        {"name": projs.get(pid, "Not specified"), "leads": n}
+        {"id": pid, "name": projs.get(pid, "Not specified"), "leads": n}
         for pid, n in db.execute(select(L.c.project_id, func.count()).where(*in_range).group_by(L.c.project_id)
                                  .order_by(func.count().desc()).limit(10))]
     funnel = dict(db.execute(select(L.c.status_id, func.count()).where(*in_range).group_by(L.c.status_id)).all())
-    cards["conversion_funnel"] = [{"name": s.name, "color": s.color, "count": funnel.get(s.id, 0)}
-                                  for s in sorted(sts.values(), key=lambda s: s.sort_order) if s.is_active]
+    cid = int(p["company_id"]) if ctx.is_global and p.get("company_id") else ctx.company_id
+    visible = set(db.scalars(select(M.LeadStatus.id).where(status_scope(db, cid))))
+    cards["conversion_funnel"] = [{"id": s.id, "name": s.name, "color": s.color, "category": s.category,
+                                   "count": funnel.get(s.id, 0)}
+                                  for s in sorted(sts.values(), key=lambda s: (s.sort_order, s.id))
+                                  if s.is_active and (s.id in visible or funnel.get(s.id))]
     cards["lost_leads"] = [
         {"name": r or "Not specified", "count": n}
         for r, n in db.execute(select(func.coalesce(L.c.loss_reason, ""), func.count())

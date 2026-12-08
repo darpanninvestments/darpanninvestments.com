@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -13,7 +13,7 @@ import { api, type Row } from "@/lib/api";
 import { disablePush, enablePush, getPushConfig, pushSupported, refreshPushToken, storedPushToken } from "@/lib/push";
 import { useAuth } from "@/lib/auth";
 import { cn, fromNow } from "@/lib/utils";
-import { Avatar, Loading, Menu, MenuItem } from "./ui";
+import { Avatar, Loading, Menu, MenuItem, useBackToClose } from "./ui";
 
 type NavItem = { href: string; label: string; icon: ReactNode; module: string; action?: string; badge?: number };
 
@@ -261,6 +261,7 @@ function UserMenu() {
 }
 
 function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+  useBackToClose(open, onClose);
   useEffect(() => {
     if (!open) return;
     const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -430,6 +431,8 @@ function PushPrompt() {
 export function AppShell({ children }: { children: ReactNode }) {
   const { me, loading } = useAuth();
   const [searchOpen, setSearchOpen] = useState(false);
+  const closeSearch = useCallback(() => setSearchOpen(false), []);
+  useBackToClose(searchOpen, closeSearch);
   const pathname = usePathname();
   const router = useRouter();
   useEffect(() => {
@@ -460,7 +463,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <button type="button" onClick={() => setSearchOpen(false)} className="h-10 px-2 text-sm font-medium text-primary">Cancel</button>
           </div>
         )}
-        <main className="flex-1 overflow-y-auto px-3 pb-[calc(env(safe-area-inset-bottom)+6rem)] pt-4 sm:px-6 sm:pt-5 lg:pb-6"><PushPrompt />{children}</main>
+        <main className="flex-1 overflow-y-auto px-3 pb-[calc(env(safe-area-inset-bottom)+6rem)] pt-4 sm:px-6 sm:pt-5 lg:pb-6"><PushPrompt /><Suspense fallback={<Loading />}>{children}</Suspense></main>
       </div>
       <MobileNav />
     </div>

@@ -1,9 +1,10 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { FileText, Search, Share2, Upload, X } from "lucide-react";
 import { type Row } from "@/lib/api";
+import { useUrlNumber, useUrlParam, useUrlSearch } from "@/lib/url-state";
 import { useAuth } from "@/lib/auth";
 import { cn, fmtDate } from "@/lib/utils";
 import { DataTable, RowLink, opts, useList, type Column } from "@/components/data";
@@ -17,19 +18,17 @@ function DocumentsInner() {
   const sp = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const [scope, setScope] = useState("project");
-  const [q, setQ] = useState("");
-  const [debounced, setDebounced] = useState("");
-  const [projectId, setProjectId] = useState(sp.get("project_id") || "");
-  const [category, setCategory] = useState("");
-  const [status, setStatus] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
-  const [sort, setSort] = useState("-created_at");
+  const [scope, setScope] = useUrlParam("scope", "project");
+  const [q, setQ, debounced] = useUrlSearch("q");
+  const [projectId, setProjectId] = useUrlParam("project_id");
+  const [category, setCategory] = useUrlParam("category");
+  const [status, setStatus] = useUrlParam("status");
+  const [page, setPage] = useUrlNumber("page", 1);
+  const [pageSize, setPageSize] = useUrlNumber("size", 25);
+  const [sort, setSort] = useUrlParam("sort", "-created_at");
   const [selected, setSelected] = useState<number[]>([]);
   const [uploading, setUploading] = useState(sp.get("new") === "1" && can("documents", "add"));
   const [sharing, setSharing] = useState(false);
-  useEffect(() => { const t = setTimeout(() => { setDebounced(q); setPage(1); }, 300); return () => clearTimeout(t); }, [q]);
 
   const list = useList("/api/documents", {
     scope: scope === "all" ? undefined : scope, q: debounced, project_id: projectId, category, status, page, page_size: pageSize, sort,

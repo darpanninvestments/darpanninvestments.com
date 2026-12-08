@@ -27,6 +27,7 @@ from ..services.core import (
     name_map,
     notify,
     set_setting,
+    status_scope,
 )
 from .leads import (
     create_lead_record,
@@ -264,7 +265,7 @@ def _lookups(db: Session, cid: int, user_id: int) -> dict:
         company_id = cid
 
     return {"sources": lookup(M.LeadSource), "projects": lookup(M.Project, [M.Project.company_id == cid]),
-            "statuses": lookup(M.LeadStatus),
+            "statuses": lookup(M.LeadStatus, [status_scope(db, cid)]),
             "subs": {(s.status_id, s.name.lower()): s.id for s in db.scalars(select(M.LeadSubStatus))},
             "users": users_by, "actor": _Ctx()}
 

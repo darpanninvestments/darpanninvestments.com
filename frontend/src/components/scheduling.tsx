@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { api, type Paged, type Row } from "@/lib/api";
+import { useUrlNumber, useUrlParam, useUrlSearch } from "@/lib/url-state";
 import { useAuth } from "@/lib/auth";
 import { cn, fmtDateTime, fromLocalInput, fromNow, inHours, toLocalInput, tomorrowAt } from "@/lib/utils";
 import {
@@ -500,21 +501,19 @@ export function AppointmentsPage({ kind }: { kind: ApptKind }) {
   const pathname = usePathname();
   const canAdd = can(K.module, "add");
   const [view, setView] = useState<"list" | "calendar">("list");
-  const [mode, setMode] = useState("");
-  const [q, setQ] = useState("");
-  const [dq, setDq] = useState("");
-  const [status, setStatus] = useState("");
-  const [owner, setOwner] = useState("");
-  const [project, setProject] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [mode, setMode] = useUrlParam("mode");
+  const [q, setQ, dq] = useUrlSearch("q");
+  const [status, setStatus] = useUrlParam("status");
+  const [owner, setOwner] = useUrlParam("owner");
+  const [project, setProject] = useUrlParam("project_id");
+  const [from, setFrom] = useUrlParam("from");
+  const [to, setTo] = useUrlParam("to");
   const [todayOnly, setTodayOnly] = useState(false);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
-  const [sort, setSort] = useState("-scheduled_at");
+  const [page, setPage] = useUrlNumber("page", 1);
+  const [pageSize, setPageSize] = useUrlNumber("size", 25);
+  const [sort, setSort] = useUrlParam("sort", "-scheduled_at");
   const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date(), { weekStartsOn: 1 }));
   const [creating, setCreating] = useState(false);
-  useEffect(() => { const t = setTimeout(() => { setDq(q); setPage(1); }, 300); return () => clearTimeout(t); }, [q]);
 
   const urlLead = Number(sp.get("lead_id")) || undefined;
   const urlClient = Number(sp.get("client_id")) || undefined;

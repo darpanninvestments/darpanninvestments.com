@@ -86,7 +86,10 @@ def crud_router(*, model: str, module: str, prefix: str, search: tuple = ("name"
                 default_sort: str = "-id", enrich: Callable | None = None,
                 before_save: Callable | None = None, after_save: Callable | None = None,
                 hard_delete: bool = False, required: tuple = (), write_action: str | None = None,
-                view_module: str | None = None) -> APIRouter:
+                view_module: str | None = None, list_scope: Callable | None = None,
+                resolve_id: Callable | None = None) -> APIRouter:
+    """list_scope(db, ctx, params) -> extra WHERE clause or None.
+    resolve_id(db, ctx, id) -> id to write to (e.g. a company's own copy of a system row)."""
     r = APIRouter(prefix=prefix, tags=[module])
 
     def W(action: str):
@@ -125,6 +128,9 @@ def crud_router(*, model: str, module: str, prefix: str, search: tuple = ("name"
         mdl = Model()
         stmt = build_list_query(db, ctx, mdl, module, params, search=search, owner_cols=owner_cols,
                                 global_rows=global_rows, company_scoped=company_scoped)
+        extra = list_scope(db, ctx, params) if list_scope else None
+        if extra is not None:
+            stmt = stmt.where(extra)
         rows, meta = paginate(db, stmt, mdl, params, default_sort)
         return {"items": _out(db, rows, ctx), **meta}
 
@@ -173,6 +179,8 @@ def crud_router(*, model: str, module: str, prefix: str, search: tuple = ("name"
     def update(id_: int, request: Request, data: dict = Body(...), db: Session = Depends(get_db),
                ctx: Ctx = Depends(W("edit"))):
         mdl = Model()
+        if resolve_id:
+            id_ = resolve_id(db, ctx, id_)
         obj = _get(db, ctx, id_, "edit")
         payload = clean_payload(mdl, data, exclude={"company_id", "created_by"} if not ctx.is_global else {"created_by"})
         if before_save:
@@ -195,6 +203,8 @@ def crud_router(*, model: str, module: str, prefix: str, search: tuple = ("name"
     def delete(id_: int, request: Request, db: Session = Depends(get_db),
                ctx: Ctx = Depends(W("delete"))):
         mdl = Model()
+        if resolve_id:
+            id_ = resolve_id(db, ctx, id_)
         obj = _get(db, ctx, id_, "delete")
         if "deleted_at" in mdl.__table__.columns and not hard_delete:
             obj.deleted_at = utcnow()

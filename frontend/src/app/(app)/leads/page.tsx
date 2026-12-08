@@ -8,6 +8,7 @@ import { ArrowRightLeft, Bookmark, CalendarClock, ChevronDown, ChevronUp, Column
 import { toast } from "sonner";
 import { api, type Row } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useUrlSearch, useUrlState } from "@/lib/url-state";
 import { cn, fmtDate, fmtDateTime, fromLocalInput, fromNow, money, tomorrowAt } from "@/lib/utils";
 import { DataTable, opts, useList, type Column } from "@/components/data";
 import { AssignModal, LeadFormModal, LeadQuickActions, StatusModal } from "@/components/lead-actions";
@@ -93,14 +94,22 @@ function LeadBoard() {
   const qc = useQueryClient();
   const confirm = useConfirm();
   const [mounted, setMounted] = useState(false);
-  const [q, setQ] = useState("");
-  const [debounced, setDebounced] = useState("");
-  const [statusTab, setStatusTab] = useState<string>("");
-  const [filters, setFilters] = useState<Record<string, string>>({});
+  // Filters, tab, search, page and sort live in the URL: they stay through back / forward
+  // and are only removed by the user (nothing is silently restored from an old visit).
+  const url = useUrlState();
+  const [q, setQ, debounced] = useUrlSearch("q");
+  const statusTab = url.get("status_id");
+  const { pick } = url;
+  const filters = useMemo(() => pick(FILTER_KEYS), [pick]);
+  const page = Number(url.get("page")) || 1;
+  const pageSize = Number(url.get("size")) || 25;
+  const sort = url.get("sort", "-created_at");
+  const setStatusTab = (v: string) => url.set({ status_id: v });
+  const setPage = (p: number) => url.set({ page: p > 1 ? p : null });
+  const setPageSize = (n: number) => url.set({ size: n === 25 ? null : n });
+  const setSort = (v: string) => url.set({ sort: v === "-created_at" ? null : v });
+  const clearAll = () => { setQ(""); url.set({ ...Object.fromEntries(FILTER_KEYS.map((k) => [k, null])), status_id: null, q: null }); };
   const [showFilters, setShowFilters] = useState(false);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
-  const [sort, setSort] = useState("-created_at");
   const [selected, setSelected] = useState<number[]>([]);
   const [preview, setPreview] = useState<number | null>(null);
   const [view, setView] = useState<"table" | "kanban">("table");
@@ -109,43 +118,26 @@ function LeadBoard() {
   const [bulk, setBulk] = useState<"assign" | "status" | "followup" | null>(null);
   const [saveViewOpen, setSaveViewOpen] = useState(false);
 
-  // init after hydration: URL params override sticky (localStorage) filters
+  // init after hydration: display preferences (board/table, columns) from localStorage
   useEffect(() => {
-    /* eslint-disable react-hooks/set-state-in-effect -- one-time restore from URL/localStorage, unavailable during SSR */
-    const sticky = load<Row>(STICKY_KEY, {});
-    const fromUrl: Record<string, string> = {};
-    FILTER_KEYS.forEach((k) => { const v = params.get(k); if (v) fromUrl[k] = v; });
-    const { import_job_id: _old, ...stickyFilters } = (sticky.filters || {}) as Record<string, string>; void _old;
-    setFilters(Object.keys(fromUrl).length ? fromUrl : stickyFilters);
-    setStatusTab(params.get("status_id") || (Object.keys(fromUrl).length ? "" : sticky.status || ""));
+    /* eslint-disable react-hooks/set-state-in-effect -- one-time restore from localStorage, unavailable during SSR */
+    try { localStorage.removeItem(STICKY_KEY); } catch { /* ignore */ }  // old auto-applied filters
     setView(load(`${STICKY_KEY}.view`, "table"));
     setVisibleCols(load<string[] | null>(COLS_KEY, null));
-    if (params.get("new") === "1") setNewOpen(true);
-    if (params.get("q")) setQ(params.get("q")!);
+    if (params.get("new") === "1") { setNewOpen(true); url.set({ new: null }, { keepPage: true }); }
     setMounted(true);
     /* eslint-enable react-hooks/set-state-in-effect */
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => { const t = setTimeout(() => { setDebounced(q); setPage(1); }, 300); return () => clearTimeout(t); }, [q]);
   useEffect(() => {
     if (!mounted) return;
-    // "leads from import #N" is a one-off drill-down: never remember it (it hid every lead once that import was deleted)
-    const { import_job_id: _drill, ...keep } = filters; void _drill;
-    try { localStorage.setItem(STICKY_KEY, JSON.stringify({ filters: keep, status: statusTab })); localStorage.setItem(`${STICKY_KEY}.view`, JSON.stringify(view)); } catch { /* ignore */ }
-  }, [filters, statusTab, view, mounted]);
+    try { localStorage.setItem(`${STICKY_KEY}.view`, JSON.stringify(view)); } catch { /* ignore */ }
+  }, [view, mounted]);
 
   const otherFilters = Object.fromEntries(Object.entries(filters).filter(([k]) => !["created", "created_from", "created_to"].includes(k)));
   const baseParams = { q: debounced, ...otherFilters, ...createdRange(filters) };
   const datePreset = filters.created || (filters.created_from || filters.created_to ? "custom" : "");
-  const setDatePreset = (v: string) => {
-    setFilters((f) => {
-      const n = { ...f };
-      delete n.created; delete n.created_from; delete n.created_to;
-      if (v) n.created = v;
-      return n;
-    });
-    setPage(1);
-  };
+  const setDatePreset = (v: string) => url.set({ created: v || null, created_from: null, created_to: null });
   const listParams = view === "kanban"
     ? { ...baseParams, page: 1, page_size: 300, sort: "-updated_at" }
     : { ...baseParams, status_id: statusTab, page, page_size: pageSize, sort };
@@ -198,13 +190,14 @@ function LeadBoard() {
     try { localStorage.setItem(COLS_KEY, JSON.stringify(next)); } catch { /* ignore */ }
   };
 
-  const setF = (k: string, v: string) => { setFilters((f) => { const n = { ...f, [k]: v }; if (!v) delete n[k]; return n; }); setPage(1); };
+  const setF = (k: string, v: string) => url.set({ [k]: v || null });
   const activeFilterCount = Object.keys(otherFilters).length + (datePreset ? 1 : 0);
   const by = stats.data?.by_status || {};
   const tabs = [{ id: "", name: "All", color: "#0f172a", count: stats.data?.total }, ...(meta?.statuses || []).map((s) => ({ id: String(s.id), name: s.name, color: s.color, count: by[String(s.id)] || 0 }))];
 
   const applyView = (v: Row) => {
-    setFilters(v.filters?.filters || {}); setStatusTab(v.filters?.status || ""); setQ(v.filters?.q || "");
+    setQ(v.filters?.q || "");
+    url.set({ ...Object.fromEntries(FILTER_KEYS.map((k) => [k, null])), ...(v.filters?.filters || {}), status_id: v.filters?.status || null, q: v.filters?.q || null });
     if (v.columns) { setVisibleCols(v.columns); try { localStorage.setItem(COLS_KEY, JSON.stringify(v.columns)); } catch { /* ignore */ } }
     toast.success(`View “${v.name}” applied`);
   };
@@ -231,7 +224,7 @@ function LeadBoard() {
       {view === "table" && (
         <div className="mb-3 flex gap-2 overflow-x-auto pb-1">
           {tabs.map((t) => (
-            <button key={t.id} type="button" onClick={() => { setStatusTab(t.id); setPage(1); }}
+            <button key={t.id} type="button" onClick={() => setStatusTab(t.id)}
               className={cn("flex shrink-0 items-center gap-2 rounded-lg border px-3 py-1.5 text-sm transition",
                 statusTab === t.id ? "border-transparent text-white shadow" : "border-border bg-white text-slate-600 hover:border-slate-300")}
               style={statusTab === t.id ? { background: t.color } : undefined}>
@@ -267,7 +260,7 @@ function LeadBoard() {
             Filters{activeFilterCount ? ` (${activeFilterCount})` : ""}
           </Button>
           {filters.import_job_id && <Badge tone="violet">Import #{filters.import_job_id} <button type="button" className="ml-1 inline-flex" onClick={() => setF("import_job_id", "")} aria-label="Remove import filter"><X className="h-3 w-3" /></button></Badge>}
-          {(activeFilterCount > 0 || statusTab || q) && <Button variant="ghost" size="sm" icon={<X className="h-4 w-4" />} onClick={() => { setFilters({}); setStatusTab(""); setQ(""); }}>Clear</Button>}
+          {(activeFilterCount > 0 || statusTab || q) && <Button variant="ghost" size="sm" icon={<X className="h-4 w-4" />} onClick={clearAll}>Clear</Button>}
           <div className="ml-auto flex items-center gap-1.5">
             <Menu width="w-60" trigger={(t) => <Button variant="outline" size="sm" icon={<Bookmark className="h-4 w-4" />} onClick={t}>Views</Button>}>
               {(close) => (<>
@@ -337,9 +330,9 @@ function LeadBoard() {
             onRowClick={(r) => setPreview(r.id)}
             rowClass={(r) => (r.next_followup_at && new Date(r.next_followup_at) < new Date() ? "border-l-2 border-l-red-400" : "")}
             empty={<Empty title="No leads match these filters" text="Try clearing filters or add a new lead." action={(activeFilterCount > 0 || statusTab || q)
-              ? <Button size="sm" variant="outline" icon={<X className="h-4 w-4" />} onClick={() => { setFilters({}); setStatusTab(""); setQ(""); }}>Clear filters</Button>
+              ? <Button size="sm" variant="outline" icon={<X className="h-4 w-4" />} onClick={clearAll}>Clear filters</Button>
               : can("leads", "add") && <Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setNewOpen(true)}>Add lead</Button>} />} />
-          {list.data && list.data.total > 0 && <Pagination page={page} pages={list.data.pages} total={list.data.total} onPage={setPage} pageSize={pageSize} onPageSize={(n) => { setPageSize(n); setPage(1); }} />}
+          {list.data && list.data.total > 0 && <Pagination page={page} pages={list.data.pages} total={list.data.total} onPage={setPage} pageSize={pageSize} onPageSize={setPageSize} />}
         </>) : (
           <KanbanBoard leads={list.data?.items || []} loading={list.isFetching} onOpen={setPreview} />
         )}
@@ -348,7 +341,7 @@ function LeadBoard() {
       <Drawer open={preview !== null} onClose={() => setPreview(null)} width="max-w-3xl" title="Lead preview">
         {preview !== null && <LeadPanel leadId={preview} />}
       </Drawer>
-      <LeadFormModal open={newOpen} onClose={() => { setNewOpen(false); if (params.get("new")) router.replace("/leads"); }} onSaved={(l) => setPreview(l.id)} />
+      <LeadFormModal open={newOpen} onClose={() => setNewOpen(false)} onSaved={(l) => setPreview(l.id)} />
       <AssignModal ids={selected} open={bulk === "assign"} onClose={() => { setBulk(null); setSelected([]); }} />
       <BulkStatusModal ids={selected} open={bulk === "status"} onClose={() => { setBulk(null); setSelected([]); }} />
       <BulkFollowupModal ids={selected} open={bulk === "followup"} onClose={() => { setBulk(null); setSelected([]); }} />

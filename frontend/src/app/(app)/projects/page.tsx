@@ -1,12 +1,13 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { Building2, FileText, LayoutGrid, List, MapPin, Pencil, Plus, Search, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { api, type Row } from "@/lib/api";
+import { useUrlNumber, useUrlParam, useUrlSearch } from "@/lib/url-state";
 import { useAuth } from "@/lib/auth";
 import { cn, money } from "@/lib/utils";
 import { DataTable, RowLink, opts, useList, type Column } from "@/components/data";
@@ -28,14 +29,12 @@ function ProjectsInner() {
   const qc = useQueryClient();
   const confirm = useConfirm();
   const [view, setView] = useState<"grid" | "table">("grid");
-  const [q, setQ] = useState("");
-  const [debounced, setDebounced] = useState("");
-  const [processId, setProcessId] = useState(sp.get("process_id") || "");
-  const [status, setStatus] = useState("");
-  const [page, setPage] = useState(1);
-  const [sort, setSort] = useState("name");
+  const [q, setQ, debounced] = useUrlSearch("q");
+  const [processId, setProcessId] = useUrlParam("process_id");
+  const [status, setStatus] = useUrlParam("status");
+  const [page, setPage] = useUrlNumber("page", 1);
+  const [sort, setSort] = useUrlParam("sort", "name");
   const [editing, setEditing] = useState<Row | null>(sp.get("new") === "1" && can("projects", "add") ? {} : null);
-  useEffect(() => { const t = setTimeout(() => { setDebounced(q); setPage(1); }, 300); return () => clearTimeout(t); }, [q]);
 
   const params = { q: debounced, process_id: processId, status, page, page_size: 24, sort };
   const list = useList("/api/projects", params);

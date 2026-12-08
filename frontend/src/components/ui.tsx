@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  createContext, forwardRef, useCallback, useContext, useEffect, useRef, useState,
+  createContext, forwardRef, useCallback, useContext, useEffect, useId, useRef, useState,
   type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from "react";
@@ -267,9 +267,64 @@ function useEsc(onClose: () => void, open: boolean) {
   }, [onClose, open]);
 }
 
+// Back button / swipe-back closes the top-most open overlay instead of leaving the page.
+// Opening an overlay adds one history entry for the same URL; back pops it and closes the overlay.
+// When an overlay is closed from the UI its entry stays behind ("dead"); the next back press that
+// would land on the same URL skips over it, so one press always does one visible step.
+// (No history.back() on UI close: it would race with a router.push the close handler may start.)
+const overlayStack: string[] = [];
+const overlayClosers = new Map<string, () => void>();
+let skipPops = 0;
+let deadHref: string | null = null;  // URL of the dead overlay entry we are sitting on, if any
+let historyHooked = false;
+
+function hookHistory() {
+  if (historyHooked) return;
+  historyHooked = true;
+  const push = window.history.pushState.bind(window.history);
+  const replace = window.history.replaceState.bind(window.history);
+  window.history.pushState = (data, unused, url) => { deadHref = null; push(data, unused, url); };
+  window.history.replaceState = (data, unused, url) => {
+    replace(data, unused, url);
+    if (deadHref !== null) deadHref = window.location.href;
+  };
+  window.addEventListener("popstate", () => {
+    if (skipPops > 0) { skipPops--; return; }
+    const leftDead = deadHref;
+    deadHref = null;
+    const id = overlayStack.pop();
+    if (id) overlayClosers.get(id)?.();
+    if (leftDead !== null && window.location.href === leftDead) { skipPops++; window.history.back(); }
+  });
+}
+
+export function useBackToClose(open: boolean, onClose: () => void) {
+  const id = useId();
+  const closeRef = useRef(onClose);
+  useEffect(() => { closeRef.current = onClose; });
+  useEffect(() => {
+    if (!open || typeof window === "undefined") return;
+    hookHistory();
+    overlayClosers.set(id, () => closeRef.current());
+    overlayStack.push(id);
+    const state = { ...(window.history.state || {}), __overlay: id };
+    if (deadHref === window.location.href) { deadHref = null; window.history.replaceState(state, ""); }  // reuse the dead entry
+    else window.history.pushState(state, "");
+    return () => {
+      overlayClosers.delete(id);
+      const i = overlayStack.indexOf(id);
+      if (i < 0) return;  // closed by the back button: its entry is already gone
+      const top = i === overlayStack.length - 1;
+      overlayStack.splice(i, 1);
+      if (top) deadHref = window.location.href;
+    };
+  }, [open, id]);
+}
+
 export function Modal({ open, onClose, title, children, footer, size = "md" }:
   { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; size?: "sm" | "md" | "lg" | "xl" }) {
   useEsc(onClose, open);
+  useBackToClose(open, onClose);
   if (!open || typeof document === "undefined") return null;
   const w = { sm: "max-w-md", md: "max-w-xl", lg: "max-w-3xl", xl: "max-w-5xl" }[size];
   return createPortal(
@@ -290,6 +345,7 @@ export function Modal({ open, onClose, title, children, footer, size = "md" }:
 export function Drawer({ open, onClose, title, children, footer, width = "max-w-2xl" }:
   { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; width?: string }) {
   useEsc(onClose, open);
+  useBackToClose(open, onClose);
   if (!open || typeof document === "undefined") return null;
   return createPortal(
     <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/30" onMouseDown={onClose}>

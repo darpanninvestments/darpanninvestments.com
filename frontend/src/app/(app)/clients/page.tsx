@@ -1,11 +1,12 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQueries } from "@tanstack/react-query";
 import { Download, Plus, Search, UserSquare2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, type Paged } from "@/lib/api";
+import { useUrlNumber, useUrlParam, useUrlSearch } from "@/lib/url-state";
 import { useAuth } from "@/lib/auth";
 import { fmtDate, money } from "@/lib/utils";
 import { Avatar, Button, Empty, Input, Loading, PageHeader, Pagination, Select, StatusPill, Tabs } from "@/components/ui";
@@ -37,20 +38,18 @@ function ClientsBoard() {
   const router = useRouter();
   const pathname = usePathname();
   const sp = useSearchParams();
-  const [q, setQ] = useState("");
-  const [dq, setDq] = useState("");
-  const [stage, setStage] = useState("");
-  const [company, setCompany] = useState("");
-  const [project, setProject] = useState(sp.get("project_id") || "");
-  const [agent, setAgent] = useState(sp.get("assigned_to_id") || "");
-  const [dateField, setDateField] = useState("booking_date");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
-  const [sort, setSort] = useState("-id");
+  const [q, setQ, dq] = useUrlSearch("q");
+  const [stage, setStage] = useUrlParam("stage");
+  const [company, setCompany] = useUrlParam("company_id");
+  const [project, setProject] = useUrlParam("project_id");
+  const [agent, setAgent] = useUrlParam("assigned_to_id");
+  const [dateField, setDateField] = useUrlParam("date_field", "booking_date");
+  const [from, setFrom] = useUrlParam("from");
+  const [to, setTo] = useUrlParam("to");
+  const [page, setPage] = useUrlNumber("page", 1);
+  const [pageSize, setPageSize] = useUrlNumber("size", 25);
+  const [sort, setSort] = useUrlParam("sort", "-id");
   const [adding, setAdding] = useState(false);
-  useEffect(() => { const t = setTimeout(() => { setDq(q); setPage(1); }, 300); return () => clearTimeout(t); }, [q]);
 
   const canAdd = can("clients", "add");
   const urlNew = sp.get("new") === "1";

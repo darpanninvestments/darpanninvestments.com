@@ -1,11 +1,12 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, LogOut, MonitorSmartphone, MoreVertical, Pencil, Plus, Power, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, type Row } from "@/lib/api";
+import { useUrlNumber, useUrlParam, useUrlRecord, useUrlSearch, useUrlState } from "@/lib/url-state";
 import { useAuth } from "@/lib/auth";
 import { fmtDateTime, fromNow } from "@/lib/utils";
 import {
@@ -24,7 +25,9 @@ export default function UsersPage() {
 function UsersInner() {
   const sp = useSearchParams();
   const { me, can } = useAuth();
-  const [tab, setTab] = useState(sp.get("tab") === "teams" ? "teams" : "users");
+  const url = useUrlState();
+  const tab = sp.get("tab") === "teams" ? "teams" : "users";
+  const setTab = (t: string) => url.reset({ tab: t === "users" ? null : t });  // the other tab starts unfiltered
   const teamCfg = useMemo<ResourceConfig>(() => ({
     title: "Teams", subtitle: "Group users under a manager and team lead", endpoint: "/api/teams", module: "users",
     noun: "Team", defaultSort: "name", showCompanyFilter: true, searchPlaceholder: "Search teams…",
@@ -59,15 +62,13 @@ function UsersTab({ openNew }: { openNew: boolean }) {
   const qc = useQueryClient();
   const confirm = useConfirm();
   const isGlobal = !!me?.is_global;
-  const [q, setQ] = useState("");
-  const [debounced, setDebounced] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
-  const [sort, setSort] = useState("name");
-  const [filters, setFilters] = useState<Record<string, string>>({});
+  const [q, setQ, debounced] = useUrlSearch("q");
+  const [page, setPage] = useUrlNumber("page", 1);
+  const [pageSize, setPageSize] = useUrlNumber("size", 25);
+  const [sort, setSort] = useUrlParam("sort", "name");
+  const [filters, setFilters] = useUrlRecord(["company_id", "role_id", "team_id", "is_active"]);
   const [editing, setEditing] = useState<Row | null>(() => (openNew ? { is_active: true, send_welcome: true } : null));
   const [sessionsFor, setSessionsFor] = useState<Row | null>(null);
-  useEffect(() => { const t = setTimeout(() => { setDebounced(q); setPage(1); }, 300); return () => clearTimeout(t); }, [q]);
 
   const list = useList("/api/users", { q: debounced, page, page_size: pageSize, sort, ...filters });
   const roles = useQuery({ queryKey: ["/api/roles"], queryFn: () => api.get<Row[]>("/api/roles") });

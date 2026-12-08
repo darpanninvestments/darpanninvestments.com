@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import type { Row } from "@/lib/api";
+import { useUrlState } from "@/lib/url-state";
 import { useAuth } from "@/lib/auth";
 import { cn, humanize } from "@/lib/utils";
 import { Badge, Button, Input } from "@/components/ui";
@@ -50,7 +51,9 @@ const KNOWN_TYPES = ["property_type", "purpose", "priority", "loss_reason", "doc
 export function LookupsSection({ companyId }: SectionProps) {
   const b = useBase(companyId);
   const [extra, setExtra] = useState<string[]>([]);
-  const [type, setType] = useState(KNOWN_TYPES[0]);
+  const [type, setTypeState] = useState(KNOWN_TYPES[0]);
+  const url = useUrlState();
+  const setType = (t: string) => { setTypeState(t); url.reset({}, ["tab"]); };  // new list: drop the old one's search / filters
   const [newType, setNewType] = useState("");
   const types = Array.from(new Set([...KNOWN_TYPES, ...Object.keys(b.meta?.lookups || {}), ...extra]));
   const addType = () => {
