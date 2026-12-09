@@ -10,7 +10,8 @@ import {
 import { toast } from "sonner";
 import { api, type Row } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { cn, fillTemplate, fromLocalInput, inHours, money, toLocalInput, tomorrowAt, waLink, openUrl } from "@/lib/utils";
+import { cn, fillTemplate, fromLocalInput, inHours, money, toLocalInput, tomorrowAt, openUrl } from "@/lib/utils";
+import { useWhatsApp } from "@/components/whatsapp";
 import { FormFields, opts, whenOpen, type FieldDef } from "./data";
 import { DocumentShareModal } from "./documents";
 import { ScheduleMeetingModal, ScheduleVisitModal } from "./scheduling";
@@ -178,8 +179,9 @@ function WhatsAppModalBody({ lead, open, onClose }: { lead: Row; open: boolean; 
   const templates = meta?.templates.filter((t) => t.channel === "whatsapp") || [];
   const vars = { name: lead.name, agent: me?.user.name, project: lead.project_name || "our projects" };
   const [text, setText] = useState(() => (templates[0] ? fillTemplate(templates[0].body, vars) : `Hello ${lead.name}, `));
+  const openWhatsApp = useWhatsApp();
   const send = async () => {
-    window.open(waLink(lead.mobile, text), "_blank", "noopener");
+    if (!(await openWhatsApp(lead.mobile, text))) return;  // cancelled the WhatsApp / Business choice
     await api.post(`/api/leads/${lead.id}/activity`, { type: "whatsapp", description: text, is_internal: false });
     invalidate();
     onClose();

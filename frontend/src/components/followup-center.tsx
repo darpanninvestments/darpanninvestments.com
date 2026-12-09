@@ -8,7 +8,8 @@ import { toast } from "sonner";
 import { api, type Paged, type Row } from "@/lib/api";
 import { useUrlNumber, useUrlParam } from "@/lib/url-state";
 import { useAuth } from "@/lib/auth";
-import { cn, fmtDateTime, fromNow, waLink, openUrl } from "@/lib/utils";
+import { cn, fmtDateTime, fromNow, openUrl } from "@/lib/utils";
+import { useWhatsApp } from "@/components/whatsapp";
 import { opts } from "./data";
 import { CompleteFollowUpModal, RescheduleModal, useFollowupInvalidate } from "./followup-actions";
 import { LogModal } from "./lead-actions";
@@ -50,6 +51,7 @@ export function FollowUpCenter({ compact, defaultBucket = "overdue", extraParams
     await api.post(`/api/followups/${fu.id}/complete`, { outcome });
     toast.success(`Marked ${outcome}`); invalidate();
   };
+  const openWhatsApp = useWhatsApp();
   const logComm = async (fu: Row, type: string) => {
     if (fu.lead_id) await api.post(`/api/leads/${fu.lead_id}/activity`, { type, description: `${type} from follow-up center` }).catch(() => null);
   };
@@ -108,8 +110,7 @@ export function FollowUpCenter({ compact, defaultBucket = "overdue", extraParams
                     {f.status === "pending" && (
                       <div className="flex items-center gap-0.5">
                         <IconButton title="Call" tone="blue" onClick={() => { logComm(f, "call"); openUrl(`tel:${f.mobile}`); }}><Phone className="h-3.5 w-3.5" /></IconButton>
-                        <a href={waLink(f.mobile, `Hello ${f.name}, `)} target="_blank" rel="noreferrer" onClick={() => logComm(f, "whatsapp")} title="WhatsApp"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-emerald-600 hover:bg-emerald-50"><MessageCircle className="h-3.5 w-3.5" /></a>
+                        <IconButton title="WhatsApp" tone="green" onClick={async () => { if (await openWhatsApp(f.mobile, `Hello ${f.name}, `)) logComm(f, "whatsapp"); }}><MessageCircle className="h-3.5 w-3.5" /></IconButton>
                         <IconButton title="SMS" onClick={() => { logComm(f, "sms"); openUrl(`sms:${f.mobile}`); }}><MessageSquare className="h-3.5 w-3.5" /></IconButton>
                         {f.email && <IconButton title="Email" tone="violet" onClick={() => { logComm(f, "email"); openUrl(`mailto:${f.email}`); }}><Mail className="h-3.5 w-3.5" /></IconButton>}
                         {f.lead_id && <IconButton title="Add note" tone="amber" onClick={() => setAction({ kind: "note", fu: f })}><StickyNote className="h-3.5 w-3.5" /></IconButton>}

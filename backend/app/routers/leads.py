@@ -1,10 +1,11 @@
 import html as html_lib
 from datetime import timedelta
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Request
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..crud import paginate
 from ..db import M, clean_payload, get_db, local_time, parse_dt, to_dict, utcnow
 from ..security import (
@@ -16,6 +17,7 @@ from ..security import (
     resolve_company_id,
     scope_filter,
 )
+from ..services import scheduler
 from ..services.core import (
     activity,
     assign_code,
@@ -642,7 +644,10 @@ def list_followups(request: Request, db: Session = Depends(get_db), ctx: Ctx = D
 
 
 @fu_router.get("/counters")
-def followup_counters(request: Request, db: Session = Depends(get_db), ctx: Ctx = Depends(require("followups"))):
+def followup_counters(request: Request, background: BackgroundTasks, db: Session = Depends(get_db),
+                      ctx: Ctx = Depends(require("followups"))):
+    if settings.on_vercel:  # the mobile app polls this: let it drive reminders too (DB-locked, once a minute)
+        background.add_task(scheduler.run_if_due)
     p = dict(request.query_params)
     out = {}
     for b in ("overdue", "due_now", "later_today", "upcoming", "today"):

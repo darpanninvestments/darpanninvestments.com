@@ -12,18 +12,20 @@ import {
 import { toast } from "sonner";
 import { api, type Row } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { cn, fmtDate, fmtDateTime, fromLocalInput, fromNow, humanize, money, toLocalInput, tomorrowAt, waLink } from "@/lib/utils";
+import { cn, fmtDate, fmtDateTime, fromLocalInput, fromNow, humanize, money, toLocalInput, tomorrowAt } from "@/lib/utils";
 import {
   Avatar, Badge, Button, Card, Empty, Field, IconButton, Input, KeyValue, Loading, Modal, Select, StatusPill, Tabs,
   Textarea, Toggle, useConfirm,
 } from "@/components/ui";
 import { CLIENT_STAGES, ClientFormModal, ProgressBar } from "@/components/clients";
 import { ScheduleMeetingModal, ScheduleVisitModal, useApptActions } from "@/components/scheduling";
+import { useWhatsApp } from "@/components/whatsapp";
 
 type Detail = Row & { documents: Row[]; visits: Row[]; meetings: Row[]; followups: Row[]; timeline: Row[]; submissions: Row[]; lead: Row | null };
 
 export default function ClientProfilePage() {
   const { id } = useParams<{ id: string }>();
+  const openWhatsApp = useWhatsApp();
   const { can, lookup } = useAuth();
   const qc = useQueryClient();
   const confirm = useConfirm();
@@ -68,7 +70,7 @@ export default function ClientProfilePage() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <a href={`tel:${c.mobile}`}><Button size="sm" variant="outline" icon={<Phone className="h-4 w-4 text-blue-600" />}>Call</Button></a>
-            <a href={waLink(c.mobile, `Hello ${c.name}, `)} target="_blank" rel="noreferrer"><Button size="sm" variant="outline" icon={<MessageCircle className="h-4 w-4 text-emerald-600" />}>WhatsApp</Button></a>
+            <Button size="sm" variant="outline" icon={<MessageCircle className="h-4 w-4 text-emerald-600" />} onClick={() => openWhatsApp(c.mobile, `Hello ${c.name}, `)}>WhatsApp</Button>
             {c.email && <a href={`mailto:${c.email}`}><Button size="sm" variant="outline" icon={<Mail className="h-4 w-4 text-violet-600" />}>Email</Button></a>}
             {canEdit && (
               <Select className="h-8 w-auto py-0 text-xs" value={c.stage} options={steps.map((s) => ({ value: s, label: s }))}
@@ -338,6 +340,7 @@ const kvOf = (o?: Row | null): [ReactNode, ReactNode][] => Object.entries(o || {
 
 function Onboarding({ c, refresh }: { c: Detail; refresh: () => void }) {
   const { can } = useAuth();
+  const openWhatsApp = useWhatsApp();
   const [link, setLink] = useState<{ url: string; expires_in_days: number } | null>(null);
   const [correct, setCorrect] = useState<Row | null>(null);
   const gen = useMutation({
@@ -367,7 +370,7 @@ function Onboarding({ c, refresh }: { c: Detail; refresh: () => void }) {
               <Button variant="outline" icon={<Copy className="h-4 w-4" />} onClick={copy}>Copy</Button>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <a href={waLink(c.mobile, msg)} target="_blank" rel="noreferrer"><Button size="sm" variant="success" icon={<MessageCircle className="h-4 w-4" />}>Share on WhatsApp</Button></a>
+              <Button size="sm" variant="success" icon={<MessageCircle className="h-4 w-4" />} onClick={() => openWhatsApp(c.mobile, msg)}>Share on WhatsApp</Button>
               {c.email && (
                 <a href={`mailto:${c.email}?subject=${encodeURIComponent("Your onboarding form – Darpann Investments")}&body=${encodeURIComponent(msg)}`}>
                   <Button size="sm" variant="outline" icon={<Mail className="h-4 w-4" />}>Email</Button>

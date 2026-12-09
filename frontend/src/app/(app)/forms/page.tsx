@@ -10,12 +10,13 @@ import { toast } from "sonner";
 import { api, type Row } from "@/lib/api";
 import { useUrlNumber, useUrlRecord, useUrlSearch } from "@/lib/url-state";
 import { useAuth } from "@/lib/auth";
-import { humanize, waLink } from "@/lib/utils";
+import { humanize } from "@/lib/utils";
 import { DataTable, RowLink, useList, type Column } from "@/components/data";
 import {
   Badge, Button, Empty, Field, IconButton, Input, Menu, MenuItem, Modal, PageHeader, Pagination, Select, Toggle, useConfirm,
 } from "@/components/ui";
 import { FORM_TYPES, copyText, type FormField } from "@/components/forms-kit";
+import { useWhatsApp } from "@/components/whatsapp";
 
 const EP = "/api/forms";
 
@@ -34,6 +35,7 @@ const STARTER: Record<string, FormField[]> = {
 };
 
 function FormsPage() {
+  const openWhatsApp = useWhatsApp();
   const { can, me, meta } = useAuth();
   const router = useRouter();
   const sp = useSearchParams();
@@ -106,7 +108,7 @@ function FormsPage() {
       render: (r) => (
         <div className="flex justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
           <IconButton title="Copy public link" onClick={() => copyText(r.public_url, "Link copied")}><Link2 className="h-3.5 w-3.5" /></IconButton>
-          <IconButton title="Share on WhatsApp" tone="green" onClick={() => window.open(waLink("", `${r.name}: ${r.public_url}`), "_blank", "noopener")}>
+          <IconButton title="Share on WhatsApp" tone="green" onClick={() => openWhatsApp("", `${r.name}: ${r.public_url}`)}>
             <MessageCircle className="h-3.5 w-3.5" />
           </IconButton>
           <Menu trigger={(t) => <IconButton title="More actions" onClick={t}><MoreVertical className="h-3.5 w-3.5" /></IconButton>}>

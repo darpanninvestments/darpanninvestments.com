@@ -11,6 +11,10 @@ from .core import get_setting, notify
 
 log = logging.getLogger("crm.scheduler")
 
+# On Vercel the tick runs from a 15-minute schedule (vercel.json) plus whenever someone has the CRM open,
+# so a reminder may go out up to this many minutes early rather than late; the message says the exact time.
+LOOKAHEAD = timedelta(minutes=10)
+
 
 def acquire_lock(min_interval_seconds: int = 55) -> bool:
     """Atomic compare-and-set on a settings row: only one instance runs a tick per interval."""
@@ -44,8 +48,8 @@ def run_once():
         # follow-up reminders
         for fu in db.scalars(select(M.FollowUp).where(
                 M.FollowUp.status == "pending", M.FollowUp.reminder_sent_at.is_(None),
-                M.FollowUp.due_at <= now + timedelta(minutes=1440), M.FollowUp.due_at >= now - timedelta(hours=2))):
-            if fu.due_at - timedelta(minutes=fu.reminder_minutes or 0) > now:
+                M.FollowUp.due_at <= now + timedelta(minutes=1440) + LOOKAHEAD, M.FollowUp.due_at >= now - timedelta(hours=2))):
+            if fu.due_at - timedelta(minutes=fu.reminder_minutes or 0) > now + LOOKAHEAD:
                 continue
             rec = db.get(M.Lead, fu.lead_id) if fu.lead_id else db.get(M.Client, fu.client_id)
             name = rec.name if rec else "Follow-up"
@@ -59,8 +63,8 @@ def run_once():
                                            (M.Meeting, "host_id", "Meeting", "meeting_reminder")):
             for ev in db.scalars(select(model).where(
                     model.status.in_(["Scheduled", "Confirmed", "Rescheduled"]), model.reminder_sent_at.is_(None),
-                    model.scheduled_at >= now, model.scheduled_at <= now + timedelta(days=1))):
-                if ev.scheduled_at - timedelta(minutes=ev.reminder_minutes or 0) > now:
+                    model.scheduled_at >= now, model.scheduled_at <= now + timedelta(days=1) + LOOKAHEAD)):
+                if ev.scheduled_at - timedelta(minutes=ev.reminder_minutes or 0) > now + LOOKAHEAD:
                     continue
                 rec = db.get(M.Lead, ev.lead_id) if ev.lead_id else (db.get(M.Client, ev.client_id) if ev.client_id else None)
                 extra = getattr(ev, "meeting_link", None) or ev.location or ""
