@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from ..config import settings
 from ..db import M, SessionLocal, engine, local_time, utcnow
-from .core import get_setting, notify
+from .core import get_setting, live_followups, notify
 
 log = logging.getLogger("crm.scheduler")
 
@@ -48,7 +48,8 @@ def run_once():
         # follow-up reminders
         for fu in db.scalars(select(M.FollowUp).where(
                 M.FollowUp.status == "pending", M.FollowUp.reminder_sent_at.is_(None),
-                M.FollowUp.due_at <= now + timedelta(minutes=1440) + LOOKAHEAD, M.FollowUp.due_at >= now - timedelta(hours=2))):
+                M.FollowUp.due_at <= now + timedelta(minutes=1440) + LOOKAHEAD, M.FollowUp.due_at >= now - timedelta(hours=2),
+                *live_followups())):
             if fu.due_at - timedelta(minutes=fu.reminder_minutes or 0) > now + LOOKAHEAD:
                 continue
             rec = db.get(M.Lead, fu.lead_id) if fu.lead_id else db.get(M.Client, fu.client_id)
@@ -74,7 +75,8 @@ def run_once():
                 ev.reminder_sent_at = now
         # overdue escalation (Settings → escalation: {"enabled": true, "after_hours": 4})
         companies = [c for c, in db.execute(select(M.FollowUp.company_id).where(
-            M.FollowUp.status == "pending", M.FollowUp.escalated_at.is_(None), M.FollowUp.due_at < now).distinct())]
+            M.FollowUp.status == "pending", M.FollowUp.escalated_at.is_(None), M.FollowUp.due_at < now,
+            *live_followups()).distinct())]
         for cid in companies:
             cfg = get_setting(db, cid, "escalation", {"enabled": True, "after_hours": 4}) or {}
             if not cfg.get("enabled", True):
@@ -82,7 +84,7 @@ def run_once():
             cutoff = now - timedelta(hours=float(cfg.get("after_hours", 4)))
             overdue = list(db.scalars(select(M.FollowUp).where(
                 M.FollowUp.company_id == cid, M.FollowUp.status == "pending", M.FollowUp.escalated_at.is_(None),
-                M.FollowUp.due_at < cutoff).limit(500)))
+                M.FollowUp.due_at < cutoff, *live_followups()).limit(500)))
             by_owner: dict[int, list] = {}
             for fu in overdue:
                 by_owner.setdefault(fu.assigned_to_id, []).append(fu)

@@ -3,12 +3,13 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Copy, Download, Eye, History, Link2, Mail, MessageCircle, MoreHorizontal, Pencil, Search, Share2, Trash2,
-  Upload, X,
+  AlertCircle, CheckCircle2, Copy, Download, Eye, Film, History, Link2, Loader2, Mail, MessageCircle, MoreHorizontal,
+  Pencil, RotateCw, Search, Share2, Trash2, Upload, X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { api, type Paged, type Row } from "@/lib/api";
+import { api, ApiError, type Paged, type Row } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { useWhatsApp } from "./whatsapp";
 import { cn, fmtDate, fmtDateTime, humanize } from "@/lib/utils";
 import {
   Badge, Button, Checkbox, Empty, Field, IconButton, Input, Loading, Menu, MenuItem, Modal, Select, StatusPill,
@@ -65,10 +66,47 @@ export function DocumentUploadModal(props: UploadProps) {
   return <UploadInner {...props} />;
 }
 
+export const UPLOAD_EXT = [".pdf", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".doc", ".docx", ".xls", ".xlsx",
+  ".csv", ".ppt", ".pptx", ".txt", ".zip", ".dwg", ".mp4", ".mov", ".m4v", ".webm", ".3gp", ".mkv"];
+export const MAX_UPLOAD_MB = 300;
+const VIDEO_RE = /\.(mp4|mov|m4v|webm|3gp|mkv)$/i;
+const ext = (name: string) => (/\.[^.]+$/.exec(name.toLowerCase())?.[0] || "");
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Upload one file in 4 MB pieces (Vercel caps request bodies at 4.5 MB), 3 pieces at a time, with retries. */
+export async function uploadDocumentFile(file: File, fields: Record<string, unknown>, onProgress?: (sent: number) => void) {
+  const base = { ...fields, file_name: file.name, size: file.size };
+  const start = await api.post<{ upload_id: string; chunk_size: number; parts: number }>("/api/documents/uploads", base);
+  let next = 0;
+  let sent = 0;
+  const worker = async () => {
+    while (next < start.parts) {
+      const i = next++;
+      const piece = file.slice(i * start.chunk_size, (i + 1) * start.chunk_size);
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await api.putBytes(`/api/documents/uploads/${start.upload_id}/part/${i}`, piece);
+          break;
+        } catch (e) {
+          const fatal = e instanceof ApiError && e.status >= 400 && e.status < 500 && ![408, 425, 429].includes(e.status);
+          if (fatal || attempt >= 3) throw e;
+          await sleep(1500 * (attempt + 1));
+        }
+      }
+      sent += piece.size;
+      onProgress?.(sent);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(3, start.parts) }, worker));
+  return api.post("/api/documents/uploads/complete", { ...base, upload_id: start.upload_id, mime_type: file.type || undefined });
+}
+
+type Item = { file: File; status: "queued" | "uploading" | "done" | "failed"; sent: number; error?: string };
+
 function UploadInner({ onClose, projectId, clientId, leadId, onDone, replaceId, companyId, defaultCategory }: UploadProps) {
   const { meta, me, lookup } = useAuth();
   const qc = useQueryClient();
-  const [files, setFiles] = useState<File[]>([]);
+  const [items, setItems] = useState<Item[]>([]);
   const [title, setTitle] = useState("");
   const [project, setProject] = useState<string>(projectId ? String(projectId) : "");
   const [company, setCompany] = useState<string>("");
@@ -76,78 +114,127 @@ function UploadInner({ onClose, projectId, clientId, leadId, onDone, replaceId, 
   const [expiry, setExpiry] = useState("");
   const [sensitive, setSensitive] = useState(!!clientId);
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState(0);
+  const [dragging, setDragging] = useState(false);
   const hasParent = !!(projectId || clientId || leadId);
   const cats = lookup("document_category").map((l) => ({ value: l.value, label: l.name }));
-  if (!cats.some((c) => c.value === category)) cats.push({ value: category, label: category });
+  for (const c of ["Videos", category]) if (!cats.some((x) => x.value === c)) cats.push({ value: c, label: c });
   const needCompany = !!me?.is_global && !hasParent && !replaceId && !project;
+  const files = items.map((i) => i.file);
+  const doneCount = items.filter((i) => i.status === "done").length;
+  const failed = items.filter((i) => i.status === "failed").length;
+
+  const addFiles = (list: FileList | File[]) => {
+    const picked: Item[] = [];
+    for (const f of Array.from(list)) {
+      if (!UPLOAD_EXT.includes(ext(f.name))) { toast.error(`${f.name}: this file type is not allowed`); continue; }
+      if (f.size > MAX_UPLOAD_MB * 1024 * 1024) { toast.error(`${f.name} is larger than ${MAX_UPLOAD_MB} MB`); continue; }
+      if (!f.size) { toast.error(`${f.name} is empty`); continue; }
+      picked.push({ file: f, status: "queued", sent: 0 });
+    }
+    if (!picked.length) return;
+    if (replaceId) setItems(picked.slice(0, 1));
+    else {
+      setItems((p) => p.concat(picked));
+      // a batch of only videos goes under "Videos" unless the user picked a category already
+      if (!defaultCategory && category === "General" && !items.length && picked.every((i) => VIDEO_RE.test(i.file.name))) setCategory("Videos");
+    }
+  };
+  const patch = (idx: number, p: Partial<Item>) => setItems((list) => list.map((it, j) => (j === idx ? { ...it, ...p } : it)));
 
   const submit = async () => {
-    if (!files.length) return toast.error("Choose at least one file");
+    if (!items.length) return toast.error("Choose at least one file");
     if (needCompany && !company) return toast.error("Select a company or project");
+    const fields: Record<string, unknown> = {};
+    if (replaceId) {
+      fields.replace_id = replaceId;
+      if (companyId) fields.company_id = companyId;
+    } else {
+      fields.category = category;
+      if (project) fields.project_id = Number(project);
+      if (clientId) fields.client_id = clientId;
+      if (leadId) fields.lead_id = leadId;
+      if (needCompany && company) fields.company_id = Number(company);
+    }
+    const exp = expiryToIso(expiry);
+    if (exp) fields.expires_at = exp;
+    if (sensitive) fields.is_sensitive = true;
     setBusy(true);
     let ok = 0;
-    try {
-      for (const [i, f] of files.entries()) {
-        const fd = new FormData();
-        fd.append("file", f);
-        if (files.length === 1 && title.trim()) fd.append("title", title.trim());
-        if (replaceId) {
-          fd.append("replace_id", String(replaceId));
-          if (companyId) fd.append("company_id", String(companyId));
-        }
-        else {
-          fd.append("category", category);
-          if (project) fd.append("project_id", project);
-          if (clientId) fd.append("client_id", String(clientId));
-          if (leadId) fd.append("lead_id", String(leadId));
-          if (needCompany && company) fd.append("company_id", company);
-        }
-        const exp = expiryToIso(expiry);
-        if (exp) fd.append("expires_at", exp);
-        if (sensitive) fd.append("is_sensitive", "true");
-        await api.upload("/api/documents", fd);
+    let bad = 0;
+    for (const [i, it] of items.entries()) {
+      if (it.status === "done") continue;
+      patch(i, { status: "uploading", sent: 0, error: undefined });
+      try {
+        await uploadDocumentFile(it.file, { ...fields, title: items.length === 1 ? title.trim() : "" }, (sent) => patch(i, { sent }));
+        patch(i, { status: "done", sent: it.file.size });
         ok++;
-        setProgress(i + 1);
+      } catch (e) {
+        bad++;
+        patch(i, { status: "failed", error: e instanceof TypeError ? "Network error, check the connection and retry" : (e as Error).message });
       }
-      toast.success(replaceId ? "New version uploaded" : `${ok} document${ok === 1 ? "" : "s"} uploaded`);
+    }
+    setBusy(false);
+    if (ok) {
       invalidateDocs(qc);
       if (leadId) qc.invalidateQueries({ queryKey: ["/api/leads"] });
       if (clientId) qc.invalidateQueries({ queryKey: ["/api/clients"] });
+    }
+    if (!bad) {
+      toast.success(replaceId ? "New version uploaded" : `${ok} document${ok === 1 ? "" : "s"} uploaded`);
       onDone?.();
       onClose();
-    } catch {
-      if (ok) { invalidateDocs(qc); toast.warning(`${ok} of ${files.length} uploaded`); }
-    } finally {
-      setBusy(false);
+    } else {
+      toast.error(`${bad} file${bad === 1 ? "" : "s"} could not be uploaded${ok ? `, ${ok} uploaded` : ""}. Tap Retry.`);
     }
   };
 
   return (
-    <Modal open onClose={onClose} title={replaceId ? "Upload new version" : "Upload documents"}
+    <Modal open onClose={busy ? () => {} : onClose} title={replaceId ? "Upload new version" : "Upload documents"}
       footer={<>
-        <Button variant="outline" onClick={onClose}>Cancel</Button>
-        <Button loading={busy} icon={<Upload className="h-4 w-4" />} onClick={submit}>
-          {busy && files.length > 1 ? `Uploading ${progress}/${files.length}` : "Upload"}
+        <Button variant="outline" disabled={busy} onClick={onClose}>{doneCount && !busy ? "Close" : "Cancel"}</Button>
+        <Button loading={busy} icon={failed && !busy ? <RotateCw className="h-4 w-4" /> : <Upload className="h-4 w-4" />} onClick={submit}>
+          {busy ? `Uploading ${Math.min(doneCount + 1, items.length)}/${items.length}` : failed ? `Retry ${failed} failed` : items.length > 1 ? `Upload ${items.length} files` : "Upload"}
         </Button>
       </>}>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <Field label="Files" required className="sm:col-span-2" hint="PDF, images, Office docs, ZIP, video. Executables are blocked.">
-          <label className="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-border bg-slate-50 px-4 py-6 text-center text-sm text-slate-500 transition hover:border-primary hover:bg-primary-soft/40">
-            <Upload className="h-5 w-5 text-slate-400" />
-            <span>Click to choose {replaceId ? "a file" : "files"}</span>
-            <input type="file" multiple={!replaceId} className="hidden"
-              onChange={(e) => { setFiles((p) => (replaceId ? [] : p).concat(Array.from(e.target.files || []))); e.target.value = ""; }} />
+        <Field label="Files" required className="sm:col-span-2"
+          hint={`PDF, images, videos (MP4, MOV), Office docs, ZIP. Up to ${MAX_UPLOAD_MB} MB each${replaceId ? "" : ", pick many at once"}.`}>
+          <label
+            onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)}
+            onDrop={(e) => { e.preventDefault(); setDragging(false); if (!busy) addFiles(e.dataTransfer.files); }}
+            className={cn("flex cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-border bg-slate-50 px-4 py-6 text-center text-sm text-slate-500 transition hover:border-primary hover:bg-primary-soft/40",
+              dragging && "border-primary bg-primary-soft/40", busy && "pointer-events-none opacity-60")}>
+            <span className="flex items-center gap-2 text-slate-400"><Upload className="h-5 w-5" /><Film className="h-5 w-5" /></span>
+            <span>{replaceId ? "Click to choose a file" : "Click to choose files or videos, or drop them here"}</span>
+            <input type="file" multiple={!replaceId} className="hidden" accept={UPLOAD_EXT.join(",") + ",video/*"}
+              onChange={(e) => { addFiles(e.target.files || []); e.target.value = ""; }} />
           </label>
-          {files.length > 0 && (
-            <ul className="mt-2 divide-y divide-slate-100 rounded-lg border border-border">
-              {files.map((f, i) => (
-                <li key={i} className="flex items-center gap-2 px-3 py-1.5 text-xs">
-                  <span className="min-w-0 flex-1 truncate">{f.name}</span>
-                  <span className="text-muted">{fileSize(f.size)}</span>
-                  <IconButton title="Remove" onClick={() => setFiles(files.filter((_, j) => j !== i))}><X className="h-3.5 w-3.5" /></IconButton>
-                </li>
-              ))}
+          {items.length > 0 && (
+            <ul className="mt-2 max-h-64 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-border">
+              {items.map((it, i) => {
+                const pct = Math.round((it.sent / it.file.size) * 100);
+                return (
+                  <li key={i} className="px-3 py-1.5 text-xs">
+                    <div className="flex items-center gap-2">
+                      {it.status === "done" ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                        : it.status === "failed" ? <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                        : it.status === "uploading" ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
+                        : VIDEO_RE.test(it.file.name) ? <Film className="h-3.5 w-3.5 shrink-0 text-slate-400" /> : <Upload className="h-3.5 w-3.5 shrink-0 text-slate-300" />}
+                      <span className="min-w-0 flex-1 truncate" title={it.file.name}>{it.file.name}</span>
+                      <span className="shrink-0 text-muted">{it.status === "uploading" ? `${pct}% · ` : ""}{fileSize(it.file.size)}</span>
+                      {!busy && it.status !== "done" && (
+                        <IconButton title="Remove" onClick={() => setItems(items.filter((_, j) => j !== i))}><X className="h-3.5 w-3.5" /></IconButton>
+                      )}
+                    </div>
+                    {it.status === "uploading" && (
+                      <div className="mt-1 h-1 overflow-hidden rounded-full bg-slate-100">
+                        <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${pct}%` }} />
+                      </div>
+                    )}
+                    {it.error && <p className="mt-0.5 text-[11px] text-rose-600">{it.error}</p>}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </Field>
@@ -362,6 +449,7 @@ function ShareInner({ onClose, documentIds, leadId, clientId }: ShareProps) {
   const [days, setDays] = useState(7);
   const [result, setResult] = useState<Row | null>(null);
   const [message, setMessage] = useState("");
+  const openWhatsApp = useWhatsApp();
   const pickDocs = !documentIds?.length;
   const candidates = useQuery({
     queryKey: ["/api/documents", "share-candidates", leadId, clientId],
@@ -382,7 +470,7 @@ function ShareInner({ onClose, documentIds, leadId, clientId }: ShareProps) {
     }),
     onSuccess: (r) => {
       setResult(r);
-      if (r.whatsapp_url) window.open(r.whatsapp_url, "_blank");
+      if (r.whatsapp_url) openWhatsApp(r.whatsapp_phone, r.message);
       toast.success(r.emailed_to ? `Emailed to ${r.emailed_to}` : "Share links created");
     },
   });
@@ -403,7 +491,7 @@ function ShareInner({ onClose, documentIds, leadId, clientId }: ShareProps) {
     return (
       <Modal open onClose={onClose} title="Documents shared"
         footer={<>
-          {result.whatsapp_url && <Button variant="success" icon={<MessageCircle className="h-4 w-4" />} onClick={() => window.open(result.whatsapp_url, "_blank")}>Open WhatsApp</Button>}
+          {result.whatsapp_url && <Button variant="success" icon={<MessageCircle className="h-4 w-4" />} onClick={() => openWhatsApp(result.whatsapp_phone, result.message)}>Open WhatsApp</Button>}
           <Button variant="outline" icon={<Copy className="h-4 w-4" />} onClick={() => copy(result.message)}>Copy message</Button>
           <Button onClick={onClose}>Done</Button>
         </>}>

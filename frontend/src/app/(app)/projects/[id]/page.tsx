@@ -18,6 +18,8 @@ import {
 } from "@/components/ui";
 import { AVAILABILITY, InventoryBar, ProjectFormModal, PropertyFormModal } from "@/components/projects";
 import { DocStatus, DocumentActions, DocumentUploadModal, fileSize } from "@/components/documents";
+import { ProjectShareModal } from "@/components/project-share";
+import { WhatsAppLogo } from "@/components/whatsapp";
 
 type Faq = { q: string; a: string };
 
@@ -28,6 +30,7 @@ export default function ProjectProfilePage() {
   const { can } = useAuth();
   const [tab, setTab] = useState("overview");
   const [editing, setEditing] = useState<Row | null>(null);
+  const [sharing, setSharing] = useState(false);
   const q = useQuery({
     queryKey: ["/api/projects", "detail", pid],
     queryFn: () => api.get(`/api/projects/${pid}`),
@@ -58,6 +61,7 @@ export default function ProjectProfilePage() {
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Button variant="success" size="sm" icon={<WhatsAppLogo className="h-4 w-4" />} onClick={() => setSharing(true)}>Share on WhatsApp</Button>
             {p.map_link && <a href={p.map_link} target="_blank" rel="noreferrer"><Button variant="outline" size="sm" icon={<ExternalLink className="h-4 w-4" />}>Map</Button></a>}
             {can("leads", "add") && <Link href={`/leads?new=1&project_id=${p.id}`}><Button variant="outline" size="sm" icon={<Plus className="h-4 w-4" />}>Add lead</Button></Link>}
             {can("projects", "edit") && <Button size="sm" icon={<Pencil className="h-4 w-4" />} onClick={() => setEditing(p)}>Edit</Button>}
@@ -88,6 +92,7 @@ export default function ProjectProfilePage() {
       {tab === "leads" && <Leads p={p} />}
       {tab === "team" && <Team p={p} onEdit={() => setEditing(p)} />}
       <ProjectFormModal value={editing} onClose={() => setEditing(null)} />
+      <ProjectShareModal open={sharing} onClose={() => setSharing(false)} projectId={p.id} />
     </div>
   );
 }

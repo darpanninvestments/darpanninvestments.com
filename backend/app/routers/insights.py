@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..db import M, get_db, parse_dt, to_dict, utcnow
 from ..security import Ctx, get_ctx, require, scope_filter
-from ..services.core import name_map, status_scope
+from ..services.core import live_followups, name_map, status_scope
 
 router = APIRouter(tags=["insights"])
 
@@ -57,6 +57,8 @@ def _lead_base(db, ctx, p):
 
 def _scoped(db, ctx, model, module, p, owner):
     stmt = scope_filter(select(model), model, db, ctx, module, "view", owner)
+    if model is M.FollowUp:
+        stmt = stmt.where(*live_followups())
     if p.get("company_id") and "company_id" in model.__table__.columns:
         stmt = stmt.where(model.company_id == int(p["company_id"]))
     if p.get("assigned_to_id"):
@@ -173,7 +175,7 @@ def agent_rows(db, ctx, p, start, end, L=None, limit=None):
         M.FollowUp.status == "completed", M.FollowUp.completed_at >= start, M.FollowUp.completed_at <= end)
         .group_by(M.FollowUp.assigned_to_id)).all())
     fu_overdue = dict(db.execute(select(M.FollowUp.assigned_to_id, func.count()).where(
-        M.FollowUp.status == "pending", M.FollowUp.due_at < utcnow()).group_by(M.FollowUp.assigned_to_id)).all())
+        M.FollowUp.status == "pending", M.FollowUp.due_at < utcnow(), *live_followups()).group_by(M.FollowUp.assigned_to_id)).all())
     visits = dict(db.execute(select(M.Visit.agent_id, func.count()).where(
         M.Visit.status == "Completed", M.Visit.scheduled_at >= start, M.Visit.scheduled_at <= end)
         .group_by(M.Visit.agent_id)).all())

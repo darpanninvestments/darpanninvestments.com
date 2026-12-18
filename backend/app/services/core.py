@@ -219,6 +219,17 @@ def default_status(db: Session, company_id: int):
     ).order_by(M.LeadStatus.sort_order, M.LeadStatus.id))
 
 
+def live_followups():
+    """Follow-ups whose lead / client still exists. Deleting a lead hides its follow-ups (they come back if the
+    lead is restored) instead of leaving them overdue forever in lists, counters and reminders."""
+    return (
+        or_(M.FollowUp.lead_id.is_(None),
+            M.FollowUp.lead_id.not_in(select(M.Lead.id).where(M.Lead.deleted_at.is_not(None)))),
+        or_(M.FollowUp.client_id.is_(None),
+            M.FollowUp.client_id.not_in(select(M.Client.id).where(M.Client.deleted_at.is_not(None)))),
+    )
+
+
 def name_map(db: Session, model, ids, attr: str = "name") -> dict[int, str]:
     ids = {i for i in ids if i}
     if not ids:

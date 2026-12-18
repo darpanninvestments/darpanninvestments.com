@@ -4,12 +4,10 @@ import re
 import secrets
 import time
 import uuid
-from urllib.parse import quote
 from collections import defaultdict
 
 import jwt
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, UploadFile
-from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -19,7 +17,7 @@ from ..db import M, get_db, to_dict, utcnow
 from ..security import Ctx, ensure_access, get_ctx, require
 from ..services.core import activity, audit, get_setting, name_map, notify
 from ..services import storage
-from .documents import _safe_name, save_upload
+from .documents import _safe_name, save_upload, serve_file
 from .leads import create_lead_record
 
 router = APIRouter(tags=["forms"])
@@ -267,9 +265,7 @@ def public_document(token: str, request: Request, db: Session = Depends(get_db))
     doc = db.get(M.Document, share.document_id)
     if not doc or doc.deleted_at or not doc.storage_path or (doc.expires_at and doc.expires_at < utcnow()):
         raise HTTPException(404, "Document not available")
-    return Response(storage.read_bytes(doc.storage_path), media_type=doc.mime_type,
-                        headers={"Content-Disposition": f"inline; filename*=UTF-8''{quote(doc.file_name)}",
-                                 "X-Content-Type-Options": "nosniff"})
+    return serve_file(doc, request, "inline")
 
 
 @public.post("/leads")

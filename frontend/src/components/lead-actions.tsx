@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertTriangle, ArrowRightLeft, CalendarCheck, CalendarClock, FileText, Mail, MapPin, MessageCircle,
+  AlertTriangle, ArrowRightLeft, Building2, CalendarCheck, CalendarClock, FileText, Mail, MapPin, MessageCircle,
   MessageSquare, MoreHorizontal, Pencil, Phone, StickyNote, Tag, Trash2, Trophy,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -14,11 +14,12 @@ import { cn, fillTemplate, fromLocalInput, inHours, money, toLocalInput, tomorro
 import { useWhatsApp } from "@/components/whatsapp";
 import { FormFields, opts, whenOpen, type FieldDef } from "./data";
 import { DocumentShareModal } from "./documents";
+import { ProjectShareModal } from "./project-share";
 import { ScheduleMeetingModal, ScheduleVisitModal } from "./scheduling";
 import { Button, Checkbox, Field, IconButton, Input, Menu, MenuItem, Modal, Select, Textarea, useConfirm } from "./ui";
 
 export type LeadAction = "status" | "followup" | "call" | "note" | "sms" | "whatsapp" | "email" | "assign" | "convert"
-  | "visit" | "meeting" | "documents" | "edit";
+  | "visit" | "meeting" | "documents" | "project" | "edit";
 
 function useLeadInvalidate() {
   const qc = useQueryClient();
@@ -392,6 +393,7 @@ export function LeadQuickActions({ lead, size = "row", onOpen }: { lead: Row; si
     ["followup", "Follow-up", <CalendarClock key="f" className={icon} />, "blue", can("followups", "add")],
     ["visit", "Schedule visit", <MapPin key="v" className={icon} />, "default", can("visits", "add")],
     ["meeting", "Schedule meeting", <CalendarCheck key="m" className={icon} />, "default", can("meetings", "add")],
+    ["project", "Share project details", <Building2 key="p" className={icon} />, "green", !!lead.mobile],
     ["documents", "Share project documents", <FileText key="d" className={icon} />, "default", can("documents", "share")],
     ["status", "Change status", <Tag key="t" className={icon} />, "default", can("leads", "edit")],
   ];
@@ -428,6 +430,7 @@ export function LeadQuickActions({ lead, size = "row", onOpen }: { lead: Row; si
       {action === "edit" && <LeadFormModal lead={lead} open onClose={close} />}
       {action === "visit" && <ScheduleVisitModal open onClose={close} leadId={lead.id} projectId={lead.project_id} onSaved={invalidate} />}
       {action === "meeting" && <ScheduleMeetingModal open onClose={close} leadId={lead.id} projectId={lead.project_id} onSaved={invalidate} />}
+      {action === "project" && <ProjectShareModal open onClose={() => { close(); invalidate(); }} projectId={lead.project_id} lead={lead} />}
       {action === "documents" && <DocumentShareModal open onClose={() => { close(); invalidate(); }} leadId={lead.id} />}
     </div>
   );

@@ -20,6 +20,7 @@ import {
 import { CLIENT_STAGES, ClientFormModal, ProgressBar } from "@/components/clients";
 import { ScheduleMeetingModal, ScheduleVisitModal, useApptActions } from "@/components/scheduling";
 import { useWhatsApp } from "@/components/whatsapp";
+import { uploadDocumentFile } from "@/components/documents";
 
 type Detail = Row & { documents: Row[]; visits: Row[]; meetings: Row[]; followups: Row[]; timeline: Row[]; submissions: Row[]; lead: Row | null };
 
@@ -195,11 +196,8 @@ function Documents({ c, refresh }: { c: Detail; refresh: () => void }) {
   const categories = lookup("document_category").map((l) => ({ value: l.value, label: l.name }));
 
   const upload = async (file: File, fillId: number) => {
-    const fd = new FormData();
-    fd.append("file", file);
-    fd.append("fill_id", String(fillId));
     setBusy(fillId);
-    try { await api.upload("/api/documents", fd); toast.success("Document uploaded"); refresh(); }
+    try { await uploadDocumentFile(file, { fill_id: fillId }); toast.success("Document uploaded"); refresh(); }
     catch (e) { toast.error((e as Error).message); }
     finally { setBusy(null); }
   };
@@ -296,12 +294,7 @@ function DocModal({ mode, clientId, categories, onClose, onDone }:
   const m = useMutation({
     mutationFn: () => {
       if (mode === "item") return api.post("/api/documents/checklist", { client_id: clientId, title, category });
-      const fd = new FormData();
-      fd.append("file", file!);
-      fd.append("client_id", String(clientId));
-      fd.append("category", category);
-      if (title) fd.append("title", title);
-      return api.upload("/api/documents", fd);
+      return uploadDocumentFile(file!, { client_id: clientId, category, title });
     },
     onSuccess: () => { toast.success(mode === "item" ? "Checklist item added" : "Document uploaded"); onDone(); onClose(); },
   });

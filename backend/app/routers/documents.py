@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
@@ -25,6 +25,10 @@ router = APIRouter(prefix="/api/documents", tags=["documents"])
 ALLOWED_EXT = {".pdf", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".doc", ".docx", ".xls", ".xlsx", ".csv",
                ".ppt", ".pptx", ".txt", ".zip", ".mp4", ".mov", ".dwg", ".heic"}
 MAGIC_BLOCK = (b"MZ", b"\x7fELF", b"#!")  # executables / scripts
+VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".3gp", ".mkv"}
+ALLOWED_EXT |= VIDEO_EXT
+MAX_FILE_MB = 300  # chunked uploads (videos, big brochures)
+UPLOAD_ID = re.compile(r"(\d+)/(\d{6})/([0-9a-f]{32})(\.[a-z0-9]{1,5})")
 
 
 def _safe_name(name: str) -> str:
@@ -124,32 +128,28 @@ def documents_for_lead(lead_id: int, db: Session = Depends(get_db), ctx: Ctx = D
     return _enrich(db, [to_dict(r) for r in rows])
 
 
-@router.post("")
-async def upload_document(request: Request, file: UploadFile = File(...), title: str = Form(""),
-                          category: str = Form("General"), project_id: int | None = Form(None),
-                          property_id: int | None = Form(None), client_id: int | None = Form(None),
-                          lead_id: int | None = Form(None), company_id: int | None = Form(None),
-                          expires_at: str | None = Form(None), is_sensitive: bool = Form(False),
-                          replace_id: int | None = Form(None), fill_id: int | None = Form(None),
-                          db: Session = Depends(get_db), ctx: Ctx = Depends(require("documents", "add"))):
-    """replace_id → upload a new version; fill_id → upload into a pending checklist slot."""
+def _target_company(db, ctx, *, replace_id=None, fill_id=None, client_id=None, lead_id=None, project_id=None,
+                    company_id=None) -> int:
+    """Company the new file belongs to (and the permission check for where it is going)."""
     if replace_id or fill_id:
-        cid = _doc_access(db, ctx, db.get(M.Document, replace_id or fill_id), "edit" if replace_id else "add").company_id
-    elif client_id:
-        cid = ensure_access(db, ctx, db.get(M.Client, client_id), "clients").company_id
-    elif lead_id:
-        cid = ensure_access(db, ctx, db.get(M.Lead, lead_id), "leads").company_id
-    elif project_id:
+        return _doc_access(db, ctx, db.get(M.Document, replace_id or fill_id), "edit" if replace_id else "add").company_id
+    if client_id:
+        return ensure_access(db, ctx, db.get(M.Client, client_id), "clients").company_id
+    if lead_id:
+        return ensure_access(db, ctx, db.get(M.Lead, lead_id), "leads").company_id
+    if project_id:
         proj = db.get(M.Project, project_id)
         if not proj:
             raise HTTPException(422, "Invalid project")
-        cid = proj.company_id
-        if not ctx.is_global and cid != ctx.company_id:
+        if not ctx.is_global and proj.company_id != ctx.company_id:
             raise HTTPException(403, "No access")
-    else:
-        cid = resolve_company_id(ctx, company_id)
-    rel, size, mime = await save_upload(file, cid)
-    fname = _safe_name(file.filename)
+        return proj.company_id
+    return resolve_company_id(ctx, company_id)
+
+
+def _create_document(db, ctx, request, cid, rel, size, mime, fname, *, title="", category="General", project_id=None,
+                     property_id=None, client_id=None, lead_id=None, expires_at=None, is_sensitive=False,
+                     replace_id=None, fill_id=None):
     if fill_id:
         doc = _doc_access(db, ctx, db.get(M.Document, fill_id), "add")
         doc.file_name, doc.storage_path, doc.size_bytes, doc.mime_type = fname, rel, size, mime
@@ -178,6 +178,138 @@ async def upload_document(request: Request, file: UploadFile = File(...), title:
     audit(db, ctx, "upload", "documents", doc.id, f"{doc.title} ({fname})", company_id=cid, request=request)
     db.commit()
     return _enrich(db, [to_dict(doc)])[0]
+
+
+@router.post("")
+async def upload_document(request: Request, file: UploadFile = File(...), title: str = Form(""),
+                          category: str = Form("General"), project_id: int | None = Form(None),
+                          property_id: int | None = Form(None), client_id: int | None = Form(None),
+                          lead_id: int | None = Form(None), company_id: int | None = Form(None),
+                          expires_at: str | None = Form(None), is_sensitive: bool = Form(False),
+                          replace_id: int | None = Form(None), fill_id: int | None = Form(None),
+                          db: Session = Depends(get_db), ctx: Ctx = Depends(require("documents", "add"))):
+    """Small files in one request. replace_id → new version; fill_id → upload into a pending checklist slot.
+    Large files use /uploads (pieces of 4 MB) because Vercel caps request bodies at 4.5 MB."""
+    cid = _target_company(db, ctx, replace_id=replace_id, fill_id=fill_id, client_id=client_id, lead_id=lead_id,
+                          project_id=project_id, company_id=company_id)
+    rel, size, mime = await save_upload(file, cid)
+    return _create_document(db, ctx, request, cid, rel, size, mime, _safe_name(file.filename), title=title,
+                            category=category, project_id=project_id, property_id=property_id, client_id=client_id,
+                            lead_id=lead_id, expires_at=expires_at, is_sensitive=is_sensitive, replace_id=replace_id,
+                            fill_id=fill_id)
+
+
+# ── Chunked uploads (any size up to MAX_FILE_MB) ─────────────────────────────────
+def _int(v):
+    return int(v) if v not in (None, "", "null") else None
+
+
+def _upload_target(db, ctx, data: dict) -> int:
+    return _target_company(db, ctx, replace_id=_int(data.get("replace_id")), fill_id=_int(data.get("fill_id")),
+                           client_id=_int(data.get("client_id")), lead_id=_int(data.get("lead_id")),
+                           project_id=_int(data.get("project_id")), company_id=_int(data.get("company_id")))
+
+
+def _check_upload_id(ctx, upload_id: str) -> re.Match:
+    m = UPLOAD_ID.fullmatch(upload_id or "")
+    if not m or m[4] not in ALLOWED_EXT:
+        raise HTTPException(422, "Invalid upload")
+    if not ctx.is_global and int(m[1]) != ctx.company_id:
+        raise HTTPException(403, "No access")
+    return m
+
+
+@router.post("/uploads")
+def start_upload(data: dict = Body(...), db: Session = Depends(get_db), ctx: Ctx = Depends(require("documents", "add"))):
+    """Step 1: check the file and where it goes; returns an upload id and the piece size."""
+    ext = Path(data.get("file_name") or "").suffix.lower()
+    if ext not in ALLOWED_EXT:
+        raise HTTPException(422, f"File type {ext or '(none)'} is not allowed")
+    size = int(data.get("size") or 0)
+    if size <= 0:
+        raise HTTPException(422, "File is empty")
+    if size > MAX_FILE_MB * 1024 * 1024:
+        raise HTTPException(413, f"File exceeds {MAX_FILE_MB} MB")
+    cid = _upload_target(db, ctx, data)
+    upload_id = f"{cid}/{utcnow():%Y%m}/{uuid.uuid4().hex}{ext}"
+    return {"upload_id": upload_id, "chunk_size": storage.CHUNK_SIZE,
+            "parts": -(-size // storage.CHUNK_SIZE)}
+
+
+@router.put("/uploads/{upload_id:path}/part/{index}")
+async def upload_part(upload_id: str, index: int, request: Request, ctx: Ctx = Depends(require("documents", "add"))):
+    """Step 2: one piece (raw bytes, at most chunk_size)."""
+    _check_upload_id(ctx, upload_id)
+    if not 0 <= index < -(-MAX_FILE_MB * 1024 * 1024 // storage.CHUNK_SIZE):
+        raise HTTPException(422, "Invalid part")
+    data = await request.body()
+    if not data:
+        raise HTTPException(422, "Empty part")
+    if len(data) > storage.CHUNK_SIZE:
+        raise HTTPException(413, "Part too large")
+    if index == 0 and data[:4].startswith(MAGIC_BLOCK):
+        raise HTTPException(422, "Executable files are not allowed")
+    storage.save_part(upload_id, index, data)
+    return {"ok": True, "index": index, "size": len(data)}
+
+
+@router.post("/uploads/complete")
+def complete_upload(request: Request, data: dict = Body(...), db: Session = Depends(get_db),
+                    ctx: Ctx = Depends(require("documents", "add"))):
+    """Step 3: check every piece arrived, then create the document."""
+    upload_id = data.get("upload_id") or ""
+    m = _check_upload_id(ctx, upload_id)
+    cid = _upload_target(db, ctx, data)
+    if int(m[1]) != cid:
+        raise HTTPException(422, "Upload does not match the selected record")
+    size = int(data.get("size") or 0)
+    parts = -(-size // storage.CHUNK_SIZE) if size > 0 else 0
+    if not parts:
+        raise HTTPException(422, "File is empty")
+    stored = storage.chunked(upload_id, parts)
+    if db.scalar(select(M.Document.id).where(M.Document.storage_path == stored)):
+        raise HTTPException(409, "This upload was already saved")
+    sizes = storage.part_sizes(upload_id, parts)
+    missing = [i for i in range(parts) if i not in sizes]
+    if missing:
+        raise HTTPException(409, f"Part {missing[0] + 1} of {parts} is missing, please retry")
+    if sum(sizes[i] for i in range(parts)) != size:
+        raise HTTPException(409, "Upload is incomplete, please retry")
+    fname = _safe_name(data.get("file_name"))
+    if Path(fname).suffix.lower() != m[4]:
+        raise HTTPException(422, "File name does not match the upload")
+    mime = (data.get("mime_type") or mimetypes.guess_type(fname)[0] or "application/octet-stream")[:100]
+    return _create_document(db, ctx, request, cid, stored, size, mime, fname,
+                            title=(data.get("title") or "").strip(), category=data.get("category") or "General",
+                            project_id=_int(data.get("project_id")), property_id=_int(data.get("property_id")),
+                            client_id=_int(data.get("client_id")), lead_id=_int(data.get("lead_id")),
+                            expires_at=data.get("expires_at"), is_sensitive=bool(data.get("is_sensitive")),
+                            replace_id=_int(data.get("replace_id")), fill_id=_int(data.get("fill_id")))
+
+
+def serve_file(doc, request: Request, disposition: str):
+    """Stream a stored file (with HTTP Range support so videos can seek). Streaming responses are not
+    held to the 4.5 MB response limit on Vercel."""
+    size = int(doc.size_bytes or 0)
+    headers = {"Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(doc.file_name or 'file')}",
+               "X-Content-Type-Options": "nosniff", "Accept-Ranges": "bytes"}
+    media = doc.mime_type or "application/octet-stream"
+    if not size:  # legacy rows without a size: small files, read in one go
+        return Response(storage.read_bytes(doc.storage_path), media_type=media, headers=headers)
+    start, end, status = 0, size - 1, 200
+    rng = re.fullmatch(r"bytes=(\d*)-(\d*)", (request.headers.get("range") or "").strip())
+    if rng and (rng[1] or rng[2]):
+        if rng[1]:
+            start, end = int(rng[1]), min(int(rng[2]) if rng[2] else size - 1, size - 1)
+        else:  # suffix range: last N bytes
+            start = max(size - int(rng[2]), 0)
+        if start > end or start >= size:
+            return Response(status_code=416, headers={"Content-Range": f"bytes */{size}"})
+        status = 206
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    headers["Content-Length"] = str(end - start + 1)
+    return StreamingResponse(storage.iter_bytes(doc.storage_path, start, end), status_code=status,
+                             media_type=media, headers=headers)
 
 
 @router.post("/checklist")
@@ -211,10 +343,7 @@ def download(doc_id: int, request: Request, inline: bool = False, db: Session = 
     if not inline:
         audit(db, ctx, "download", "documents", doc.id, doc.title, company_id=doc.company_id, request=request)
         db.commit()
-    disp = "inline" if inline else "attachment"
-    return Response(storage.read_bytes(doc.storage_path), media_type=doc.mime_type or "application/octet-stream",
-                        headers={"Content-Disposition": f"{disp}; filename*=UTF-8''{quote(doc.file_name)}",
-                                 "X-Content-Type-Options": "nosniff"})
+    return serve_file(doc, request, "inline" if inline else "attachment")
 
 
 @router.patch("/{doc_id}")
@@ -276,6 +405,7 @@ def share_documents(request: Request, data: dict = Body(...), db: Session = Depe
         if len(phone) == 10:
             phone = "91" + phone
         out["whatsapp_url"] = f"https://wa.me/{phone}?text={quote(text)}"
+        out["whatsapp_phone"] = phone
     if channel == "email":
         to = data.get("recipient") or (rec.email if rec else None)
         if not to:

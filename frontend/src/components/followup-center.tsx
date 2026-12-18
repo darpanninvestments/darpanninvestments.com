@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { AlarmClock, ArrowRight, ArrowRightLeft, CalendarClock, CheckCircle2, Clock, Mail, MessageCircle, MessageSquare, Phone, StickyNote, Sun } from "lucide-react";
+import { AlarmClock, ArrowRight, ArrowRightLeft, CalendarCheck, CalendarClock, CheckCircle2, ChevronDown, Clock, Mail, MapPin, MessageCircle, MessageSquare, Phone, StickyNote, Sun } from "lucide-react";
 import { toast } from "sonner";
 import { api, type Paged, type Row } from "@/lib/api";
 import { useUrlNumber, useUrlParam } from "@/lib/url-state";
@@ -13,7 +13,8 @@ import { useWhatsApp } from "@/components/whatsapp";
 import { opts } from "./data";
 import { CompleteFollowUpModal, RescheduleModal, useFollowupInvalidate } from "./followup-actions";
 import { LogModal } from "./lead-actions";
-import { Avatar, Badge, Button, Drawer, Empty, IconButton, Loading, Modal, Pagination, PriorityBadge, Select, Field } from "./ui";
+import { ScheduleMeetingModal, ScheduleVisitModal } from "./scheduling";
+import { Avatar, Badge, Button, Drawer, Empty, IconButton, Loading, Menu, MenuItem, Modal, Pagination, PriorityBadge, Select, Field } from "./ui";
 import { LeadPanel } from "./lead-panel";
 
 const BUCKETS = [
@@ -27,6 +28,12 @@ const GROUPS = [
   { value: "project_name", label: "Group by project" }, { value: "source_name", label: "Group by source" }, { value: "status_name", label: "Group by status" },
 ];
 
+/** A follow-up belongs to a lead or a client; the visit/meeting form takes one of them plus the project. */
+const apptTarget = (f: Row) => ({
+  ...(f.lead_id ? { leadId: Number(f.lead_id) } : { clientId: Number(f.client_id) }),
+  projectId: f.project_id ? Number(f.project_id) : undefined,
+});
+
 export function FollowUpCenter({ compact, defaultBucket = "overdue", extraParams = {} }: { compact?: boolean; defaultBucket?: string; extraParams?: Row }) {
   const { can, meta } = useAuth();
   const invalidate = useFollowupInvalidate();
@@ -34,7 +41,7 @@ export function FollowUpCenter({ compact, defaultBucket = "overdue", extraParams
   const [group, setGroup] = useUrlParam("group");
   const [page, setPage] = useUrlNumber("page", 1);
   const [selected, setSelected] = useState<number[]>([]);
-  const [action, setAction] = useState<{ kind: "complete" | "reschedule" | "note" | "bulk-reschedule" | "bulk-assign"; fu?: Row } | null>(null);
+  const [action, setAction] = useState<{ kind: "complete" | "reschedule" | "note" | "visit" | "meeting" | "bulk-reschedule" | "bulk-assign"; fu?: Row } | null>(null);
   const [lead, setLead] = useState<number | null>(null);
   const dayStart = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.toISOString(); })();
   const counters = useQuery({
@@ -114,6 +121,18 @@ export function FollowUpCenter({ compact, defaultBucket = "overdue", extraParams
                         <IconButton title="SMS" onClick={() => { logComm(f, "sms"); openUrl(`sms:${f.mobile}`); }}><MessageSquare className="h-3.5 w-3.5" /></IconButton>
                         {f.email && <IconButton title="Email" tone="violet" onClick={() => { logComm(f, "email"); openUrl(`mailto:${f.email}`); }}><Mail className="h-3.5 w-3.5" /></IconButton>}
                         {f.lead_id && <IconButton title="Add note" tone="amber" onClick={() => setAction({ kind: "note", fu: f })}><StickyNote className="h-3.5 w-3.5" /></IconButton>}
+                        {(f.lead_id || f.client_id) && (can("visits", "add") || can("meetings", "add")) && (
+                          <Menu width="w-52" trigger={(t) => (
+                            <Button size="xs" variant="outline" icon={<MapPin className="h-3.5 w-3.5" />} onClick={t} title="Schedule a site visit or meeting">
+                              Visit / Meet<ChevronDown className="h-3 w-3" />
+                            </Button>
+                          )}>
+                            {(c) => (<>
+                              {can("visits", "add") && <MenuItem icon={<MapPin className="h-4 w-4" />} onClick={() => { c(); setAction({ kind: "visit", fu: f }); }}>Schedule site visit</MenuItem>}
+                              {can("meetings", "add") && <MenuItem icon={<CalendarCheck className="h-4 w-4" />} onClick={() => { c(); setAction({ kind: "meeting", fu: f }); }}>Schedule meeting</MenuItem>}
+                            </>)}
+                          </Menu>
+                        )}
                         <IconButton title="Reschedule" onClick={() => setAction({ kind: "reschedule", fu: f })}><CalendarClock className="h-3.5 w-3.5" /></IconButton>
                         <IconButton title="No answer (auto retry)" onClick={() => quickComplete(f, "No Answer")}><AlarmClock className="h-3.5 w-3.5" /></IconButton>
                         <Button size="xs" variant="success" icon={<CheckCircle2 className="h-3.5 w-3.5" />} onClick={() => setAction({ kind: "complete", fu: f })}>Done</Button>
@@ -133,6 +152,8 @@ export function FollowUpCenter({ compact, defaultBucket = "overdue", extraParams
       {action?.kind === "complete" && action.fu && <CompleteFollowUpModal fu={action.fu} open onClose={() => setAction(null)} />}
       {action?.kind === "reschedule" && action.fu && <RescheduleModal fu={action.fu} open onClose={() => setAction(null)} />}
       {action?.kind === "bulk-reschedule" && <RescheduleModal ids={selected} open onClose={() => { setAction(null); setSelected([]); }} />}
+      {action?.kind === "visit" && action.fu && <ScheduleVisitModal open onClose={() => setAction(null)} {...apptTarget(action.fu)} onSaved={invalidate} />}
+      {action?.kind === "meeting" && action.fu && <ScheduleMeetingModal open onClose={() => setAction(null)} {...apptTarget(action.fu)} onSaved={invalidate} />}
       {action?.kind === "note" && action.fu && <LogModal lead={{ id: action.fu.lead_id, name: action.fu.name }} type="note" open onClose={() => setAction(null)} />}
       {action?.kind === "bulk-assign" && <BulkAssignFollowups ids={selected} users={opts.users(meta)} onClose={() => { setAction(null); setSelected([]); }} />}
       <Drawer open={lead !== null} onClose={() => setLead(null)} width="max-w-3xl" title="Lead">{lead !== null && <LeadPanel leadId={lead} />}</Drawer>

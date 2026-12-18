@@ -20,6 +20,7 @@ from ..security import (
 from ..services import scheduler
 from ..services.core import (
     activity,
+    live_followups,
     assign_code,
     audit,
     auto_assign,
@@ -584,7 +585,7 @@ def recent_activities(request: Request, db: Session = Depends(get_db), ctx: Ctx 
 
 # ── Follow-ups ─────────────────────────────────────────────────────────────────
 def fu_query(db, ctx, p):
-    stmt = scope_filter(select(M.FollowUp), M.FollowUp, db, ctx, "followups", "view")
+    stmt = scope_filter(select(M.FollowUp), M.FollowUp, db, ctx, "followups", "view").where(*live_followups())
     now = utcnow()
     day_start = parse_dt(p["day_start"]) if p.get("day_start") else now.replace(hour=0, minute=0, second=0)
     day_end = day_start + timedelta(days=1)
@@ -618,7 +619,8 @@ def enrich_followups(db, rows):
     leads = {l.id: l for l in db.scalars(select(M.Lead).where(M.Lead.id.in_({i["lead_id"] for i in items if i["lead_id"]} or {0})))}
     clients = {c.id: c for c in db.scalars(select(M.Client).where(M.Client.id.in_({i["client_id"] for i in items if i["client_id"]} or {0})))}
     users = name_map(db, M.User, [i["assigned_to_id"] for i in items])
-    projects = name_map(db, M.Project, [l.project_id for l in leads.values()])
+    projects = name_map(db, M.Project, [l.project_id for l in leads.values()]
+                        + [c.project_id for c in clients.values() if getattr(c, "project_id", None)])
     statuses = {s.id: s for s in db.scalars(select(M.LeadStatus))}
     sources = name_map(db, M.LeadSource, [l.source_id for l in leads.values()])
     for i in items:
@@ -627,7 +629,8 @@ def enrich_followups(db, rows):
         if rec:
             i["name"], i["mobile"], i["email"] = rec.name, rec.mobile, rec.email
             i["record_code"] = rec.code
-            i["project_name"] = projects.get(getattr(rec, "project_id", None))
+            i["project_id"] = getattr(rec, "project_id", None)
+            i["project_name"] = projects.get(i["project_id"])
         lead = leads.get(i["lead_id"])
         if lead:
             st = statuses.get(lead.status_id)

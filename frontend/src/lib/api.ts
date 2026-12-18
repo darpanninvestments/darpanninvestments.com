@@ -56,6 +56,9 @@ export const api = {
   patch: <T = Row>(url: string, body?: unknown) => request<T>("PATCH", url, body ?? {}),
   del: <T = Row>(url: string) => request<T>("DELETE", url),
   upload: <T = Row>(url: string, form: FormData) => request<T>("POST", url, form),
+  /** PUT raw bytes (one piece of a chunked upload). */
+  putBytes: <T = Row>(url: string, data: Blob) =>
+    request<T>("PUT", url, undefined, { body: data, headers: { "Content-Type": "application/octet-stream" } }),
   /** POST/GET that returns a file and triggers a browser download. */
   async download(url: string, body?: unknown, fallbackName = "download") {
     const res = await fetch(url, {
