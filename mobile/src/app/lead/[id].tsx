@@ -87,7 +87,8 @@ export default function LeadDetailScreen() {
         <Info label="Source" value={[l.source_name, l.sub_source].filter(Boolean).join(' · ')} />
         <Info label="Project" value={l.project_name} />
         <Info label="Property type" value={l.property_type} />
-        <Info label="Budget" value={l.budget_min || l.budget_max ? `${money(l.budget_min)} – ${money(l.budget_max)}` : null} />
+        <Info label="Budget" value={l.budget_min && l.budget_max ? `${money(l.budget_min)} – ${money(l.budget_max)}`
+          : l.budget_max ? `Up to ${money(l.budget_max)}` : l.budget_min ? `From ${money(l.budget_min)}` : null} />
         <Info label="Purpose" value={l.purpose} />
         <Info label="Preferred location" value={l.preferred_location} />
         <Info label="City" value={[l.city, l.state].filter(Boolean).join(', ')} />
@@ -95,6 +96,7 @@ export default function LeadDetailScreen() {
         <Info label="Visits / meetings" value={`${l.visit_count} / ${l.meeting_count}`} />
         <Info label="Created" value={when(l.created_at)} />
         {l.requirement ? <Text style={styles.requirement}>{l.requirement}</Text> : null}
+        {l.notes ? <Text style={[styles.requirement, styles.remarks]}>{`Remarks: ${l.notes}`}</Text> : null}
       </Card>
 
       <SectionTitle>Timeline</SectionTitle>
@@ -134,6 +136,7 @@ const styles = StyleSheet.create({
   infoLabel: { fontSize: 13, color: C.muted },
   infoValue: { fontSize: 14, color: C.text, fontWeight: '600', flexShrink: 1, textAlign: 'right' },
   requirement: { marginTop: 10, backgroundColor: '#F8FAFC', borderRadius: 10, padding: 10, fontSize: 14, color: '#334155' },
+  remarks: { backgroundColor: '#FFFBEB' },
   tlItem: { flexDirection: 'row', gap: 12, paddingBottom: 14 },
   tlDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: C.primary, marginTop: 5 },
   tlTitle: { fontSize: 14, fontWeight: '700', color: C.text },

@@ -129,7 +129,8 @@ export function LeadPanel({ leadId, full }: { leadId: number; full?: boolean }) 
               ["Source", [l.source_name, l.sub_source].filter(Boolean).join(" · ")],
               ["Campaign", [l.campaign, l.ad_set, l.ad_name].filter(Boolean).join(" / ")],
               ["Project", l.project_name], ["Property type", l.property_type],
-              ["Budget", l.budget_min || l.budget_max ? `${money(l.budget_min)} – ${money(l.budget_max)}` : null],
+              ["Budget", l.budget_min && l.budget_max ? `${money(l.budget_min)} – ${money(l.budget_max)}`
+                : l.budget_max ? `Up to ${money(l.budget_max)}` : l.budget_min ? `From ${money(l.budget_min)}` : null],
               ["Purpose", l.purpose], ["Preferred location", l.preferred_location],
               ["City", [l.city, l.state].filter(Boolean).join(", ")], ["Next follow-up", l.next_followup_at ? fmtDateTime(l.next_followup_at) : null],
               ["Next action", l.next_action], ["Loss reason", l.loss_reason],
@@ -137,6 +138,10 @@ export function LeadPanel({ leadId, full }: { leadId: number; full?: boolean }) 
               ["Created", `${fmtDateTime(l.created_at)}${l.created_by_name ? ` by ${l.created_by_name}` : ""}`], ["Last activity", fromNow(l.last_activity_at)],
             ]} />
             {l.requirement && <p className="mt-3 whitespace-pre-line rounded-lg bg-slate-50 p-3 text-sm text-slate-700">{l.requirement}</p>}
+            {l.notes && (
+              <div className="mt-3"><p className="label mb-1">Remarks</p>
+                <p className="whitespace-pre-line rounded-lg bg-amber-50 p-3 text-sm text-slate-700">{l.notes}</p></div>
+            )}
             {l.custom_fields && Object.keys(l.custom_fields).length > 0 && (
               <div className="mt-3 border-t border-border pt-3"><KeyValue items={Object.entries(l.custom_fields).map(([k, v]) => [k.replace(/_/g, " "), String(v ?? "")])} /></div>
             )}

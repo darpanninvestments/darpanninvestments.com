@@ -17,6 +17,7 @@ from ..db import M, get_db, to_dict, utcnow
 from ..security import Ctx, ensure_access, get_ctx, require
 from ..services.core import activity, audit, get_setting, name_map, notify
 from ..services import storage
+from .data_io import ALIASES, _num
 from .documents import _safe_name, save_upload, serve_file
 from .leads import create_lead_record
 
@@ -268,6 +269,67 @@ def public_document(token: str, request: Request, db: Session = Depends(get_db))
     return serve_file(doc, request, "inline")
 
 
+# Extra names other software uses for lead fields (on top of the Excel-import aliases).
+API_ALIASES = {**ALIASES, "mobilenumber": "mobile", "phoneno": "mobile", "number": "mobile", "whatsapp": "mobile",
+               "customeremail": "email", "mail": "email", "customerlocation": "preferred_location",
+               "address": "preferred_location", "area": "preferred_location", "comment": "notes", "message": "notes",
+               "note": "notes", "budgetmin": "budget_min", "minbudget": "budget_min", "budgetmax": "budget_max",
+               "maxbudget": "budget_max", "projectname": "project", "source": "source", "project": "project",
+               "externalid": "external_id", "id": "external_id"}
+
+
+def _api_lead(item: dict) -> dict:
+    """Maps a lead sent by another tool to CRM fields: real column names pass through, common names such as
+    "Mobile Number", "Email Id", "Location", "Budget" or "Remarks" are mapped, budgets like "50 Lakh" or
+    "1.2 Cr" become numbers, and anything else is kept as an extra detail on the lead, so nothing is lost."""
+    cols = M.Lead.__table__.columns
+    out: dict = {}
+    extra: dict = dict(item.get("custom_fields") or {}) if isinstance(item.get("custom_fields"), dict) else {}
+    for k, v in item.items():
+        if k == "custom_fields" or v is None or v == "":
+            continue
+        key = str(k)
+        own = key in cols and key not in ("id", "created_at", "updated_at", "deleted_at")
+        if own or key in ("source", "project"):
+            target = key
+        else:
+            norm = re.sub(r"[^a-z]", "", key.lower())
+            target = API_ALIASES.get(norm) or next((c for c in cols.keys() if c.replace("_", "") == norm), None)
+            if target in ("id", "created_at", "updated_at", "deleted_at"):
+                target = None
+            if target is None or (target not in cols and target not in ("source", "project")):
+                target = None
+        if not target or target in out:
+            extra[key] = v if isinstance(v, (int, float, bool)) else str(v)[:1000]
+            continue
+        out[target] = v
+    if isinstance(out.get("budget_max"), str) and "budget_min" not in out:  # "50-60 Lakh", "1 to 1.5 Cr"
+        parts = re.split(r"\s*(?:-|–|to)\s*", out["budget_max"].strip(), maxsplit=1, flags=re.I)
+        unit = re.search(r"[a-z]+\s*$", parts[-1].lower())
+        if len(parts) == 2 and _num(parts[0]) is not None:
+            low = _num(parts[0] if re.search(r"[a-z]", parts[0].lower()) or not unit else parts[0] + unit.group())
+            high = _num(parts[1])
+            if low is not None and high is not None:
+                out["budget_min"], out["budget_max"] = low, high
+    for k in ("budget_min", "budget_max"):
+        if k in out and not isinstance(out[k], (int, float)):
+            raw, out[k] = out[k], _num(out[k])
+            if out[k] is None:
+                extra["Budget" if k == "budget_max" else "Budget Min"] = str(raw)[:1000]
+    for k in ("mobile", "alt_mobile"):
+        if k in out:
+            out[k] = re.sub(r"[^\d+]", "", str(out[k]).split(".")[0])[:32] or None
+    for k, v in list(out.items()):  # text longer than the column would be refused by the database
+        length = getattr(cols[k].type, "length", None) if k in cols else None
+        if isinstance(v, (int, float)) and k in cols and str(cols[k].type).upper().startswith(("VARCHAR", "TEXT")):
+            out[k] = v = str(v)
+        if length and isinstance(v, str):
+            out[k] = v.strip()[:length]
+    if extra:
+        out["custom_fields"] = extra
+    return out
+
+
 @public.post("/leads")
 async def webhook_lead(request: Request, db: Session = Depends(get_db)):
     """Incoming leads from website / Meta / Google / any integration.
@@ -285,7 +347,11 @@ async def webhook_lead(request: Request, db: Session = Depends(get_db)):
     body = await request.json()
     items = body if isinstance(body, list) else [body]
     results = []
-    for item in items[:500]:
+    for raw in items[:500]:
+        if not isinstance(raw, dict):
+            results.append({"error": "Each lead must be a JSON object"})
+            continue
+        item = _api_lead(raw)
         ext = str(item.get("external_id") or "")[:191] or None
         if ext:
             existing = db.scalar(select(M.Lead).where(M.Lead.company_id == cid, M.Lead.external_id == ext))
@@ -296,6 +362,10 @@ async def webhook_lead(request: Request, db: Session = Depends(get_db)):
         if src and not item.get("source_id"):
             s = db.scalar(select(M.LeadSource).where(func.lower(M.LeadSource.name) == str(src).lower()))
             item["source_id"] = s.id if s else None
+            if not s:  # a tool the CRM has no source for (e.g. "San"): file it under Other, keep its name
+                other = db.scalar(select(M.LeadSource).where(func.lower(M.LeadSource.name) == "other"))
+                item["source_id"] = other.id if other else None
+                item.setdefault("sub_source", str(src)[:191])
         proj = item.pop("project", None)
         if proj and not item.get("project_id"):
             p = db.scalar(select(M.Project).where(M.Project.company_id == cid, func.lower(M.Project.name) == str(proj).lower()))

@@ -42,7 +42,8 @@ export function IntegrationsSection({ companyId, canConfigure }: SectionProps) {
   const masked: string | undefined = q.data.integrations?.api_key;
   const url = `${origin}/api/public/leads`;
   const sample = JSON.stringify({
-    name: "Rahul Sharma", mobile: "9876543210", email: "rahul@example.com", source: "Website",
+    name: "Rahul Sharma", mobile: "9876543210", email: "rahul@example.com", location: "Sector 150, Noida",
+    budget: "80 Lakh - 1.2 Cr", remarks: "Wants a 3BHK, call after 6 pm", source: "Website",
     project: "Skyline Residency", campaign: "Diwali Offer 2026", external_id: "lead-12345",
   }, null, 2);
   const curl = `curl -X POST '${url}' \\\n  -H 'Content-Type: application/json' \\\n  -H 'X-API-Key: ${masked ? "<your API key>" : "<generate a key first>"}' \\\n  -d '${JSON.stringify(JSON.parse(sample))}'`;
@@ -71,6 +72,8 @@ export function IntegrationsSection({ companyId, canConfigure }: SectionProps) {
         <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-muted">
           <li><b>source</b> and <b>project</b> are matched by name (case-insensitive) to your Lead Sources and Projects.</li>
           <li><b>name</b> and <b>mobile</b> are required; other lead fields (city, budget, notes…) are accepted too.</li>
+          <li>Common names from other software work as they are: “Mobile Number” / “Phone”, “Email Id”, “Location”, “Budget” (e.g. “85 Lakh”, “50-60 Lakh”, “1.2 Cr”), “Remarks”. Any other field is kept on the lead as an extra detail.</li>
+          <li>A <b>source</b> name the CRM doesn’t know (e.g. “San Software”) is saved under “Other” with that name as the sub-source.</li>
           <li>Rate limit: 600 requests / minute per company.</li>
         </ul>
       </Card>
